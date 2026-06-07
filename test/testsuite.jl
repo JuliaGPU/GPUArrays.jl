@@ -16,6 +16,8 @@ using Test
 
 using Adapt
 
+using BFloat16s
+
 test_result(@nospecialize(a), @nospecialize(b); kwargs...) = a == b
 test_result(::Nothing, ::Nothing; kwargs...) = true
 test_result(::Nothing, @nospecialize(b); kwargs...) = false

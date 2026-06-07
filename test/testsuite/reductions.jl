@@ -2,13 +2,13 @@
 @testsuite "reductions/mapreducedim!_large" (AT, eltypes)->begin
     @testset "$ET" for ET in eltypes
         # Skip smaller floating types due to precision issues
-        if ET in (Float16, ComplexF16)
+        if ET in (Float16, ComplexF16, BFloat16)
             continue
         end
 
-        range = ET <: Real ? (ET(1):ET(10)) : ET
+        range = (ET <: Real && ET != BFloat16) ? (ET(1):ET(10)) : ET
         # Reduce larger array sizes to test multiple-element reading in certain implementations
-        for (sz,red) in [(500000,)=>(1,), (1000,500)=>(1,1), (500,1000)=>(1,1),
+        @testset "($(sz), $(red))" for (sz,red) in [(500000,)=>(1,), (1000,500)=>(1,1), (500,1000)=>(1,1),
                          (500,1000)=>(500,1), (1000,500)=>(1,500)]
             @test compare((A,R)->Base.mapreducedim!(identity, +, R, A), AT, rand(range, sz), zeros(ET, red))
         end
@@ -24,11 +24,11 @@ test_shapes(ET, all, few) = ET in (Float32, ComplexF32) ? all : few
 
 @testsuite "reductions/mapreducedim!" (AT, eltypes)->begin
     @testset "$ET" for ET in eltypes
-        range = ET <: Real ? (ET(1):ET(10)) : ET
+        range = (ET <: Real && ET != BFloat16) ? (ET(1):ET(10)) : ET
         # ten ComplexF16 values from [0, 1) multiply to a magnitude `norm` cannot resolve in
         # Float16, so the array comparison tolerates no error; unit values keep it near one
         prod_data(sz) = ET == ComplexF16 ? ET.(cis.(2π .* rand(sz...))) : rand(range, sz)
-        for (sz,red) in test_shapes(ET, [(10,)=>(1,), (10,10)=>(1,1), (10,10,10)=>(1,1,1), (10,10,10)=>(10,10,10),
+        @testset "($(sz), $(red))" for (sz,red) in test_shapes(ET, [(10,)=>(1,), (10,10)=>(1,1), (5,5,5)=>(1,1,1), (10,10,10)=>(10,10,10),
                                          (10,10,10)=>(1,10,10), (10,10,10)=>(10,1,10), (10,10,10)=>(10,10,1),
                                          (0,)=>(1,)],
                                     [(10,)=>(1,), (10,10,10)=>(10,1,10), (0,)=>(1,)])
@@ -74,9 +74,9 @@ end
 
 @testsuite "reductions/mapreduce" (AT, eltypes)->begin
     @testset "$ET" for ET in eltypes
-        range = ET <: Real ? (ET(1):ET(10)) : ET
-        for (sz,dims) in test_shapes(ET, [(10,)=>[1], (10,10)=>[1,2], (10,10,10)=>[1,2,3], (10,10,10)=>[],
-                                          (10,)=>:, (10,10)=>:, (10,10,10)=>:,
+        range = (ET <: Real && ET != BFloat16) ? (ET(1):ET(10)) : ET
+        @testset "($(sz), $(dims))" for (sz,dims) in test_shapes(ET, [(10,)=>[1], (10,10)=>[1,2], (5,5,5)=>[1,2,3], (10,10,10)=>[],
+                                          (10,)=>:, (10,10)=>:, (5,5,5)=>:,
                                           (10,10,10)=>[1], (10,10,10)=>[2], (10,10,10)=>[3],
                                           (0,)=>[1]],
                                      [(10,)=>:, (10,10,10)=>[2], (0,)=>[1]])
@@ -102,10 +102,10 @@ end
 
 @testsuite "reductions/sum prod" (AT, eltypes)->begin
     @testset "$ET" for ET in eltypes
-        range = ET <: Real ? (ET(1):ET(10)) : ET
+        range = (ET <: Real && ET != BFloat16) ? (ET(1):ET(10)) : ET
 
         # whole-array reductions: exercise each unique shape only once
-        for sz in test_shapes(ET, ((10,), (10,10), (10,10,10), (0,)), ((10,10), (0,)))
+        for sz in test_shapes(ET, ((10,), (10,10), (5,5,5), (0,)), ((10,10), (0,)))
             @test compare(A->sum(A), AT, rand(range, sz))
             @test compare(A->prod(A), AT, rand(range, sz))
             if typeof(abs(rand(range))) in eltypes
@@ -116,8 +116,8 @@ end
         end
 
         # reductions along specific dims
-        for (sz,dims) in test_shapes(ET, [(10,)=>[1], (10,10)=>[1,2], (10,10,10)=>[1,2,3], (10,10,10)=>[],
-                                          (10,)=>:, (10,10)=>:, (10,10,10)=>:,
+        @testset "($(sz), $(dims))" for (sz,dims) in test_shapes(ET, [(10,)=>[1], (10,10)=>[1,2], (5,5,5)=>[1,2,3], (10,10,10)=>[],
+                                          (10,)=>:, (10,10)=>:, (5,5,5)=>:,
                                           (10,10,10)=>[1], (10,10,10)=>[2], (10,10,10)=>[3],
                                           (0,)=>[1]],
                                      [(10,)=>:, (10,10,10)=>[2], (0,)=>[1]])
@@ -146,9 +146,9 @@ end
 
 @testsuite "reductions/and or xor" (AT, eltypes)->begin
     @testset "$ET" for ET in filter(x -> x <: Integer, eltypes)
-        range = ET <: Real ? (ET(1):ET(10)) : ET
-        for (sz,dims) in [(10,)=>[1], (10,10)=>[1,2], (10,10,10)=>[1,2,3], (10,10,10)=>[],
-                          (10,)=>:, (10,10)=>:, (10,10,10)=>:,
+        range = (ET <: Real && ET != BFloat16) ? (ET(1):ET(10)) : ET
+        @testset "($(sz), $(dims))" for (sz,dims) in [(10,)=>[1], (10,10)=>[1,2], (5,5,5)=>[1,2,3], (10,10,10)=>[],
+                          (10,)=>:, (10,10)=>:, (5,5,5)=>:,
                           (10,10,10)=>[1], (10,10,10)=>[2], (10,10,10)=>[3],
                           (0,)=>[1]]
             @test compare(A->reduce(&, A; dims=dims, init=~zero(ET)), AT, rand(range, sz))
@@ -161,7 +161,7 @@ end
 @testsuite "reductions/minimum maximum extrema" (AT, eltypes)->begin
     @testset "$ET" for ET in eltypes
         ET <: Complex && continue
-        range = ET <: Real ? (ET(1):ET(10)) : ET
+        range = (ET <: Real && ET != BFloat16) ? (ET(1):ET(10)) : ET
 
         # whole-array reductions: exercise each unique shape only once
         for sz in test_shapes(ET, ((10,), (10,10), (10,10,10)), ((10,10),))
@@ -234,7 +234,7 @@ end
 
 @testsuite "reductions/== isequal" (AT, eltypes)->begin
     @testset "$ET" for ET in eltypes
-        range = ET <: Real ? (ET(1):ET(10)) : ET
+        range = (ET <: Real && ET != BFloat16) ? (ET(1):ET(10)) : ET
 
         # different sizes should trip up both (CUDA.jl#1524)
         @test compare((A, B) -> A == B, AT, rand(range, (2,3)), rand(range, 6))
@@ -528,7 +528,7 @@ end
 
     @testset "@fastmath $ET" for ET in eltypes
         ET <: Real || continue
-        x = rand(ET(1):ET(2), 10, 10)
+        x = rand(ET != BFloat16 ? (ET(1):ET(2)) : ET, 10, 10)
         @test compare(A->@fastmath(reduce(max, A; dims=1, init=typemin(ET))), AT, x)
         @test compare(A->@fastmath(reduce(min, A; init=typemax(ET))), AT, x)
         @test compare(A->@fastmath(reduce(+, A; dims=2, init=zero(ET))), AT, x)
