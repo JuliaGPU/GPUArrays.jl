@@ -255,6 +255,7 @@ function tiled_matmatmul!(C::AbstractArray, opA, opB, A::AbstractArray, B::Abstr
 
     # an empty inner dimension still needs to apply β; the kernel handles that (no tiles)
     isempty(C) && return C
+    add = kernel_scalar(C, add)
     N == 1 && opA isa Char && opB isa Char && return generic_matvec!(C, opA, opB, A, B, add, M, K)
 
     backend = KI.get_backend(C)

@@ -11,6 +11,26 @@ const AnyStridedGPUVector{T} = AnyStridedGPUArray{T,1}
 const AnyStridedGPUMatrix{T} = AnyStridedGPUArray{T,2}
 const AnyStridedGPUVecOrMat{T} = Union{AnyStridedGPUVector{T},AnyStridedGPUMatrix{T}}
 
+## scalar arguments
+
+# Narrow `Float64` scalars on back-ends without double precision. Not to the element type,
+# which may be unable to represent the scalar (`Float16` and `1f5`, integers and `0.5`).
+kernel_scalar(A, s::Number) = s
+function kernel_scalar(A::AbstractArray{T}, s::Union{Float64, ComplexF64}) where {T}
+    # a back-end that stores double precision elements can also compute with them
+    if T <: Union{Float64, ComplexF64} || KI.supports_float64(KI.get_backend(A))
+        return s
+    end
+    exact = T <: Union{Integer, Complex{<:Integer}} &&
+        all(x -> isinteger(x) && typemin(Int64) <= x <= typemax(Int64), reim(s))
+    S = exact ? Int64 : Float32
+    return s isa Real ? S(s) : Complex{S}(s)
+end
+function kernel_scalar(A, add::MulAddMul{ais1, bis0}) where {ais1, bis0}
+    alpha, beta = kernel_scalar(A, add.alpha), kernel_scalar(A, add.beta)
+    return MulAddMul{ais1, bis0, typeof(alpha), typeof(beta)}(alpha, beta)
+end
+
 ## transpose and adjoint
 
 function LinearAlgebra.transpose!(B::AbstractGPUVector, A::AbstractGPUMatrix)
@@ -368,6 +388,7 @@ end
     import LinearAlgebra: _lscale_add!
     function LinearAlgebra._lscale_add!(C::AnyGPUMatrix, s::Number, X::AnyGPUMatrix, alpha::Number, beta::Number)
         if axes(C) == axes(X)
+            s, alpha, beta = kernel_scalar(C, s), kernel_scalar(C, alpha), kernel_scalar(C, beta)
             if isone(alpha)
                 if iszero(beta)
                     @. C = s * X
@@ -452,6 +473,7 @@ function LinearAlgebra.mul!(C::AbstractGPUArray,
     length(db) == d || throw(DimensionMismatch("left hand side has $(length(db)) rows but output is $d by $d"))
     # C may be uninitialized, so a `β` that is zero has to fill rather than scale
     iszero(β) ? fill!(C, zero(eltype(C))) : rmul!(C, β)
+    α = kernel_scalar(C, α)
     @. dc += α * da * db
     return C
 end
@@ -480,6 +502,7 @@ function LinearAlgebra.mul!(C::Diagonal{<:Any, <:AbstractGPUArray},
     d = length(dc)
     length(da) == d || throw(DimensionMismatch("right hand side has $(length(da)) rows but output is $d by $d"))
     length(db) == d || throw(DimensionMismatch("left hand side has $(length(db)) rows but output is $d by $d"))
+    α, β = kernel_scalar(dc, α), kernel_scalar(dc, β)
     @. dc = α * da * db + β * dc
 
     return C
@@ -510,6 +533,7 @@ function LinearAlgebra.mul!(C::Diagonal{<:Any, <:AbstractGPUArray},
     m′, n′ = size(B, 1), size(B, 2)
     m == d  || throw(DimensionMismatch("left hand side has $m rows but output is $d by $d"))
     n′ == d || throw(DimensionMismatch("right hand side has $n′ cols but output is $d by $d"))
+    α, β = kernel_scalar(dc, α), kernel_scalar(dc, β)
     C_ = @. α * A * B + β * C
     isdiag(C_) || throw(ErrorException("output matrix must be diagonal"))
     dc .= diag(C_)
@@ -544,6 +568,7 @@ function LinearAlgebra.mul!(B::AbstractGPUVecOrMat,
     m′, n′ = size(B, 1), size(B, 2)
     m == d || throw(DimensionMismatch("right hand side has $m rows but D is $d by $d"))
     (m, n) == (m′, n′) || throw(DimensionMismatch("expect output to be $m by $n, but got $m′ by $n′"))
+    α, β = kernel_scalar(B, α), kernel_scalar(B, β)
     @. B = α * dd * A + β * B
 
     B
@@ -580,6 +605,7 @@ function LinearAlgebra.mul!(B::AbstractGPUVecOrMat,
     n == d || throw(DimensionMismatch("left hand side has $n columns but D is $d by $d"))
     (m, n) == (m′, n′) || throw(DimensionMismatch("expect output to be $m by $n, but got $m′ by $n′"))
     ddT = transpose(dd)
+    α, β = kernel_scalar(B, α), kernel_scalar(B, β)
     @. B = α * A * ddT + β * B
 
     B
@@ -861,6 +887,7 @@ function _triangular_matmatmul!(C::AnyStridedGPUVecOrMat{R}, A::AbstractTriangul
         return tiled_matmatmul!(C, opA, opB, pA, pB, alpha, beta)
     end
     upperA = A isa Union{UnitUpperTriangular, UpperTriangular}
+    alpha, beta = kernel_scalar(C, alpha), kernel_scalar(C, beta)
     @kernel function trimatmul(C, A, B, alpha, beta)
         idx = @index(Global, Linear)
         assume.(size(C) .> 0)
@@ -918,6 +945,7 @@ end
         if length(C) != length(X)
             throw(DimensionMismatch(lazy"first array has length $(length(C)) which does not match the length of the second, $(length(X))."))
         end
+        s, alpha, beta = kernel_scalar(C, s), kernel_scalar(C, alpha), kernel_scalar(C, beta)
         @. C = X * s * alpha + C * beta
         return C
     end
@@ -925,6 +953,7 @@ end
         if length(C) != length(X)
             throw(DimensionMismatch(lazy"first array has length $(length(C)) which does not match the length of the second, $(length(X))."))
         end
+        s, alpha, beta = kernel_scalar(C, s), kernel_scalar(C, alpha), kernel_scalar(C, beta)
         @. C = s * X * alpha + C * beta
         return C
     end
@@ -1172,7 +1201,7 @@ function generic_rmul!(X::AbstractArray, s::Number)
         i = @index(Global, Linear)
         @inbounds X[i] *= s
     end
-    rmul_kernel!(get_backend(X))(X, s; ndrange = size(X))
+    rmul_kernel!(get_backend(X))(X, kernel_scalar(X, s); ndrange = size(X))
     return X
 end
 
@@ -1198,7 +1227,7 @@ function generic_lmul!(s::Number, X::AbstractArray)
         i = @index(Global, Linear)
         @inbounds X[i] = s*X[i]
     end
-    lmul_kernel!(get_backend(X))(X, s; ndrange = size(X))
+    lmul_kernel!(get_backend(X))(X, kernel_scalar(X, s); ndrange = size(X))
     return X
 end
 
@@ -1396,6 +1425,7 @@ function generic_rotate!(x, y, c, s)
         @inbounds x[i] = s*yi +      c *xi
         @inbounds y[i] = c*yi - conj(s)*xi
     end
+    c, s = kernel_scalar(x, c), kernel_scalar(x, s)
     rotate_kernel!(get_backend(x))(x, y, c, s; ndrange = size(x))
     return x, y
 end
@@ -1412,6 +1442,7 @@ function LinearAlgebra.reflect!(x::AnyStridedGPUArray, y::AnyStridedGPUArray, c:
         @inbounds x[i] =      c  * xi + s * yi
         @inbounds y[i] = conj(s) * xi - c * yi
     end
+    c, s = kernel_scalar(x, c), kernel_scalar(x, s)
     reflect_kernel!(get_backend(x))(x, y, c, s; ndrange = size(x))
     return x, y
 end
@@ -1503,7 +1534,7 @@ function LinearAlgebra.axpby!(α::Number, x::AnyStridedGPUArray, β::Number, y::
         β === false ? fill!(y, zero(eltype(y))) : β === true || gpu_scal!(β, y)
     elseif β === false
         x′, y′ = blas1_pair(x, y)
-        y′ .= x′ .* α
+        y′ .= x′ .* kernel_scalar(y, α)
     elseif β === true
         gpu_axpy!(α, x, y)
     else
@@ -1519,7 +1550,7 @@ function LinearAlgebra.axpby!(α::Number, x::AnyStridedGPUArray, β::Number, y::
 end
 function generic_axpby!(α, x, β, y)
     x′, y′ = blas1_pair(x, y)
-    y′ .= x′ .* α .+ y′ .* β
+    y′ .= x′ .* kernel_scalar(y, α) .+ y′ .* kernel_scalar(y, β)
     return y
 end
 # like BLAS, pair the elements of operands that only have the same length
@@ -1537,7 +1568,7 @@ function gpu_axpy!(α, x, y)
 end
 function generic_axpy!(α, x, y)
     x′, y′ = blas1_pair(x, y)
-    y′ .+= x′ .* α
+    y′ .+= x′ .* kernel_scalar(y, α)
     return y
 end
 

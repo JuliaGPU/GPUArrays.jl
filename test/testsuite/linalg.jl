@@ -1009,6 +1009,104 @@ Base.:(*)(x::Number, y::Duo) = Duo(x * y.a, x * y.b)
     end
 end
 
+@testsuite "linalg/wide-scalars" (AT, eltypes)->begin
+    # Passing a `Float64` scalar, as in `rmul!(x, 0.5)`, has to work for every element type and
+    # give the CPU result, also on back-ends that do not support `Float64`.
+    gpu = AT <: AbstractGPUArray
+    isinttype(T) = T <: Union{Integer, Complex{<:Integer}}
+    # a fractional scalar would throw for integer elements
+    scalars(T) = isinttype(T) ? (2.0, 3.0) : (0.3, 1.7)
+    cscalars(T) = isinttype(T) ? (2.0 + 1.0im, 3.0 - 2.0im) : (0.3 + 0.4im, 1.7 - 0.2im)
+    # small integers, so that no integer element type overflows
+    ints(dims...) = rand(-5:5, dims...)
+    data(T, dims...) = T <: Integer ? T.(ints(dims...)) :
+                       T <: Complex{<:Integer} ? T.(complex.(ints(dims...), ints(dims...))) :
+                       rand(T, dims...)
+    m, k, n = 33, 17, 5
+
+    @testset "$T" for T in eltypes
+        a, b = scalars(T)
+        scalarsets = T <: Complex ? ((a, b), cscalars(T)) : ((a, b),)
+
+        @testset "α = $α, β = $β" for (α, β) in scalarsets
+            @test compare(rmul!, AT, data(T, m, n), Ref(α))
+            @test compare(lmul!, AT, Ref(α), data(T, m, n))
+            @test compare((d, s) -> (rmul!(Diagonal(d), s); d), AT, data(T, m), Ref(α))
+            @test compare((s, d) -> (lmul!(s, Diagonal(d)); d), AT, Ref(α), data(T, m))
+            @test compare(axpy!, AT, Ref(α), data(T, m), data(T, m))
+            @test compare(axpby!, AT, Ref(α), data(T, m), Ref(β), data(T, m))
+            @test compare(rotate!, AT, data(T, m), data(T, m), Ref(a), Ref(β))
+            @test compare(reflect!, AT, data(T, m), data(T, m), Ref(a), Ref(β))
+
+            # scalar, diagonal and triangular products
+            if VERSION >= v"1.12"
+                @test compare(mul!, AT, data(T, m, n), data(T, m, n), Ref(α), Ref(β), Ref(a))
+                @test compare(mul!, AT, data(T, m, n), Ref(α), data(T, m, n), Ref(β), Ref(a))
+            end
+            @test compare(mul!, AT, data(T, m, m), Ref(α), Ref(I), Ref(β), Ref(a))
+            @test compare(mul!, AT, data(T, m, m), Diagonal(data(T, m)), Diagonal(data(T, m)), Ref(α), Ref(β))
+            @test compare((c, d, e, α, β) -> (mul!(Diagonal(c), Diagonal(d), Diagonal(e), α, β); c), AT,
+                          data(T, m), data(T, m), data(T, m), Ref(α), Ref(β))
+            @test compare(mul!, AT, data(T, m, n), Diagonal(data(T, m)), data(T, m, n), Ref(α), Ref(β))
+            @test compare(mul!, AT, data(T, m, n), data(T, m, n), Diagonal(data(T, n)), Ref(α), Ref(β))
+            @test compare(mul!, AT, data(T, m, m), UpperTriangular(data(T, m, m)), LowerTriangular(data(T, m, m)), Ref(α), Ref(β))
+
+            # GPUArrays' matmul kernel, called directly as the back-end's `mul!` may not use it
+            if gpu
+                A, B, C = data(T, m, k), data(T, k, n), data(T, m, n)
+                x, y = data(T, k), data(T, m)
+                @test Array(GPUArrays.generic_matmatmul!(AT(C), AT(A), AT(B), α, β)) ≈ mul!(copy(C), A, B, α, β)
+                @test Array(GPUArrays.generic_matmatmul!(AT(C), AT(A), AT(B), α, false)) ≈ mul!(copy(C), A, B, α, false)
+                @test Array(GPUArrays.generic_matmatmul!(AT(C), AT(A), AT(B), true, β)) ≈ mul!(copy(C), A, B, true, β)
+                @test Array(GPUArrays.generic_matmatmul!(AT(C), AT(A), AT(B), zero(α), β)) ≈ mul!(copy(C), A, B, zero(α), β)
+                @test Array(GPUArrays.generic_matmatmul!(AT(y), AT(A), AT(x), α, β)) ≈ mul!(copy(y), A, x, α, β)
+                @test Array(GPUArrays.generic_matmatmul!(AT(C), AT(A), transpose(AT(collect(transpose(B)))), α, β)) ≈ mul!(copy(C), A, B, α, β)
+                # an empty inner dimension only scales C
+                @test Array(GPUArrays.generic_matmatmul!(AT(C), AT(data(T, m, 0)), AT(data(T, 0, n)), α, β)) ≈ mul!(copy(C), data(T, m, 0), data(T, 0, n), α, β)
+            end
+        end
+
+        # with β = 0.0 the old contents of C (here NaN) must not end up in the result
+        if gpu && isfloattype(T)
+            A, B = rand(T, m, k), rand(T, k, n)
+            C = GPUArrays.generic_matmatmul!(AT(fill(NaN_T(T), m, n)), AT(A), AT(B), a, 0.0)
+            @test Array(C) ≈ a * (A * B)
+            C = mul!(AT(fill(NaN_T(T), m, m)), UpperTriangular(AT(rand(T, m, m))), LowerTriangular(AT(rand(T, m, m))), a, 0.0)
+            @test !any(isnan, Array(C))
+        end
+    end
+
+    # scaling integers by `2.0` has to be exact, also above 2^24 where `Float32` is not
+    @testset "exact $T" for T in (Int32, Int64)
+        T in eltypes || continue
+        x = T[2^24 + 1, -(2^24 + 3), 2^30 - 1]
+        @test compare_exact(rmul!, AT, x, 2.0)
+        @test compare_exact(lmul!, AT, 2.0, x)
+        @test compare_exact(axpby!, AT, 2.0, x, -1.0, x)
+        if gpu
+            C = GPUArrays.generic_matmatmul!(AT(reshape(x, 3, 1)), AT(reshape(x, 3, 1)), AT(ones(T, 1, 1)), -1.0, 2.0)
+            @test Array(C) == reshape(x, 3, 1)
+        end
+    end
+
+    # `1e5` is too large for `Float16`, but the scaled elements are not and have to be finite
+    @testset "$T range" for T in (Float16, ComplexF16)
+        T in eltypes || continue
+        x = T[1f-3, 2f-3, 3f-3]
+        @testset "scalar $s" for s in (1.0e5, 1.0f5)
+            @test all(isfinite, Array(rmul!(AT(copy(x)), s)))
+            @test compare(rmul!, AT, x, Ref(s))
+            @test compare(lmul!, AT, Ref(s), x)
+            @test compare(axpby!, AT, Ref(s), x, Ref(s), x)
+            if gpu
+                C = GPUArrays.generic_matmatmul!(AT(reshape(x, 3, 1)), AT(reshape(x, 3, 1)), AT(ones(T, 1, 1)), s, s)
+                @test all(isfinite, Array(C))
+                @test Array(C) ≈ reshape(x, 3, 1) .* (2 * s)
+            end
+        end
+    end
+end
+
 @testsuite "linalg/norm" (AT, eltypes)->begin
     # norm promotes to float, so make sure that type is supported
     valid_eltypes = filter(T -> in(float(real(T)), eltypes), eltypes)
