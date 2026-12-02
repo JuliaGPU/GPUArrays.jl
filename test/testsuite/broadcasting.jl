@@ -172,6 +172,28 @@ function broadcasting(AT, eltypes)
             @test compare(AT, rand(ET, 0), rand(ET, 0)) do x, y
                 map!(+, x, y)
             end
+            # elements are paired in memory order, up to the shortest container
+            @test compare(AT, rand(ET, 4), rand(ET, 2, 2), 1:4) do x, y, z
+                map!(+, x, y, z)
+            end
+            @test compare(AT, rand(ET, 2, 2), rand(ET, 4), rand(ET, 3, 2)) do x, y, z
+                map!(+, x, y, z)
+            end
+            @test compare(AT, rand(ET, 3), rand(ET, 4), rand(ET, 2, 2)) do x, y, z
+                map!(+, x, y, z)
+            end
+            # linear indices that do not start at 1
+            @test compare(AT, rand(ET, 4), Base.IdentityUnitRange(0:3)) do x, y
+                map!(+, x, x, y)
+            end
+            # overlapping source and destination, large enough for a race to show
+            # (Base's `map!` does not unalias, so this only holds for GPU arrays)
+            if AT <: AbstractGPUArray
+                x = AT(rand(ET, 2^20))
+                y = Array(x)
+                map!(identity, view(x, :), view(x, reverse(axes(x, 1))))
+                @test Array(x) == reverse(y)
+            end
         end
 
         @testset "map $ET" begin
@@ -191,6 +213,18 @@ function broadcasting(AT, eltypes)
             @test compare(AT, rand(ET, 2), 1:2) do x, y
                 map(+, x, y)
             end
+            # issue #882: inputs of different shapes are paired in memory order, as by `zip`
+            @test compare(AT, rand(ET, 1, 4), rand(ET, 4)) do x, y
+                map(+, x, y)
+            end
+            @test compare(AT, rand(ET, 2, 2), 1:4) do x, y
+                map(+, x, y)
+            end
+            @test compare(AT, rand(ET, 2, 2), rand(ET, 2, 1), rand(ET, 3)) do x, y, z
+                map(+, x, y, z)
+            end
+            # ... but like Base, inputs of the same dimensionality must have the same size
+            @test_throws DimensionMismatch map(+, AT(rand(ET, 2, 2)), AT(rand(ET, 2, 1)))
             ############
             # issue #598
             @test compare(AT, rand(ET, ()), rand(ET, ())) do x, y
