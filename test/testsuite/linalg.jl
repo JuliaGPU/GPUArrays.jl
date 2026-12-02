@@ -1294,6 +1294,8 @@ end
             @test compare((S, R) -> S + R', AT, S, R)
             @test compare((S, R) -> S - transpose(R), AT, S, R)
             @test compare((S, R) -> R' - S, AT, S, R)
+            @test compare((S, R) -> S' + R', AT, S, R)
+            @test compare((S, R) -> transpose(S) - R', AT, S, R)
             @test compare(A -> transpose!(similar(A, 3, 5), A), AT, A)
             @test compare(A -> adjoint!(similar(A, 3, 5), A), AT, A)
             @test compare((S, R) -> S + R', AT, rand(T, 4, 0), rand(T, 0, 4))

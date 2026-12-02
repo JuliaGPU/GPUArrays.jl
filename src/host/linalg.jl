@@ -1551,6 +1551,7 @@ for op in (:+, :-)
     @eval begin
         Base.$op(A::AnyStridedGPUMatrix, B::AdjOrTrans{<:Any,<:AnyStridedGPUMatrix}) = gpu_geam($op, A, B)
         Base.$op(A::AdjOrTrans{<:Any,<:AnyStridedGPUMatrix}, B::AnyStridedGPUMatrix) = gpu_geam($op, A, B)
+        Base.$op(A::AdjOrTrans{<:Any,<:AnyStridedGPUMatrix}, B::AdjOrTrans{<:Any,<:AnyStridedGPUMatrix}) = gpu_geam($op, A, B)
     end
 end
 
