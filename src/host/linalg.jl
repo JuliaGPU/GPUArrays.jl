@@ -1502,7 +1502,8 @@ function LinearAlgebra.axpby!(α::Number, x::AnyStridedGPUArray, β::Number, y::
     if α === false
         β === false ? fill!(y, zero(eltype(y))) : β === true || gpu_scal!(β, y)
     elseif β === false
-        y .= x .* α
+        x′, y′ = blas1_pair(x, y)
+        y′ .= x′ .* α
     elseif β === true
         gpu_axpy!(α, x, y)
     else
@@ -1516,7 +1517,13 @@ function LinearAlgebra.axpby!(α::Number, x::AnyStridedGPUArray, β::Number, y::
     end
     return y
 end
-generic_axpby!(α, x, β, y) = y .= x .* α .+ y .* β
+function generic_axpby!(α, x, β, y)
+    x′, y′ = blas1_pair(x, y)
+    y′ .= x′ .* α .+ y′ .* β
+    return y
+end
+# like BLAS, pair the elements of operands that only have the same length
+blas1_pair(x, y) = axes(x) == axes(y) ? (x, y) : (vec(x), vec(y))
 
 function LinearAlgebra.axpy!(α::Number, x::AnyStridedGPUArray, y::AnyStridedGPUArray)
     length(x) == length(y) ||
@@ -1528,7 +1535,11 @@ function gpu_axpy!(α, x, y)
     α′ = blas1_scalar(eltype(y), α)
     α′ !== nothing && blas_vector_operands(x, y) ? blas_axpy!(α′, x, y) : generic_axpy!(α, x, y)
 end
-generic_axpy!(α, x, y) = y .+= x .* α
+function generic_axpy!(α, x, y)
+    x′, y′ = blas1_pair(x, y)
+    y′ .+= x′ .* α
+    return y
+end
 
 ## matrix addition
 
