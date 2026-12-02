@@ -1422,7 +1422,7 @@ function gpu_dot(x, y)
     length(x) == length(y) ||
         throw(DimensionMismatch(lazy"dot product arguments have lengths $(length(x)) and $(length(y))"))
     isempty(x) && return dot(zero(eltype(x)), zero(eltype(y)))
-    blas_vector_operands(x, y) ? blas_dot(x, y) : generic_dot(x, y)
+    blas_vector_inputs(x, y) ? blas_dot(x, y) : generic_dot(x, y)
 end
 generic_dot(x, y) = mapreduce(dot, +, x, y)
 
@@ -1430,7 +1430,7 @@ function gpu_dotu(x, y)
     length(x) == length(y) ||
         throw(DimensionMismatch(lazy"dot product arguments have lengths $(length(x)) and $(length(y))"))
     isempty(x) && return zero(eltype(x)) * zero(eltype(y))
-    blas_vector_operands(x, y) ? blas_dotu(x, y) : generic_dotu(x, y)
+    blas_vector_inputs(x, y) ? blas_dotu(x, y) : generic_dotu(x, y)
 end
 generic_dotu(x, y) = mapreduce(*, +, x, y)
 
