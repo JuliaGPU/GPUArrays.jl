@@ -1434,11 +1434,48 @@ function gpu_dotu(x, y)
 end
 generic_dotu(x, y) = mapreduce(*, +, x, y)
 
+# LinearAlgebra's fallback, which most wrappers of GPU arrays end up in, indexes them element
+# by element
+LinearAlgebra.dot(x::AnyGPUArray, y::AnyGPUArray) = wrapped_dot(x, y)
+wrapped_dot(x, y) = gpu_dot(x, y)
+# keep LinearAlgebra's algorithms for structured matrices
+wrapped_dot(x::Transpose, y::Transpose) = dot(parent(x), parent(y))
+wrapped_dot(x::Diagonal, y::Diagonal) = dot(x.diag, y.diag)
+function wrapped_dot(x::Diagonal, y::AbstractMatrix)
+    size(x) == size(y) ||
+        throw(DimensionMismatch(lazy"Diagonal has size $(size(x)) but matrix has size $(size(y))"))
+    isempty(x) && return dot(zero(eltype(x)), zero(eltype(y)))
+    mapreduce(identity, +, Broadcast.broadcasted((d, i, y) -> dot(d, y[i, i]), x.diag, axes(y, 1), Ref(y)))
+end
+wrapped_dot(x::AbstractMatrix, y::Diagonal) = conj(wrapped_dot(y, x))
+
+# these take precedence over released back-ends' own methods for some strided arrays, which
+# don't handle all of them (e.g. AMDGPU 2.13 and two-dimensional views)
 LinearAlgebra.dot(x::AbstractGPUArray, y::AbstractGPUArray) = gpu_dot(x, y)
 LinearAlgebra.dot(x::SubArray{<:Any,<:Any,<:AbstractGPUArray,<:Any,false}, y::SubArray{<:Any,<:Any,<:AbstractGPUArray,<:Any,false}) =
     gpu_dot(x, y)
 LinearAlgebra.dot(x::PermutedDimsArray{<:Any,<:Any,<:Any,<:Any,<:AbstractGPUArray}, y::PermutedDimsArray{<:Any,<:Any,<:Any,<:Any,<:AbstractGPUArray}) =
     gpu_dot(x, y)
+
+# LinearAlgebra methods that are ambiguous with the `AnyGPUArray` one: for strided arrays of
+# BLAS eltypes, which it would pass to the host BLAS library, ...
+for T in (Float32, Float64, ComplexF32, ComplexF64)
+    S = typeintersect(LinearAlgebra.StridedVecLike{T}, AnyGPUArray{T})
+    @eval LinearAlgebra.dot(x::$S, y::$S) = gpu_dot(x, y)
+end
+# ... for adjoints, ...
+LinearAlgebra.dot(x::Adjoint{<:Union{Real,Complex},<:AnyGPUArray}, y::Adjoint{<:Union{Real,Complex},<:AnyGPUArray}) =
+    conj(dot(parent(x), parent(y)))
+# ... and for Hermitian matrices, whose dot product is real (and, with Julia 1.11 and later,
+# of a real type)
+function LinearAlgebra.dot(x::Hermitian{<:Union{Real,Complex},<:AnyGPUArray}, y::Hermitian{<:Union{Real,Complex},<:AnyGPUArray})
+    size(x) == size(y) ||
+        throw(DimensionMismatch(lazy"A has dimensions $(size(x)) but B has dimensions $(size(y))"))
+    T = typeof(dot(zero(eltype(x)), zero(eltype(y))))
+    r = isempty(x) ? zero(real(T)) : mapreduce((a, b) -> real(dot(a, b)), +, x, y)
+    @static VERSION >= v"1.11" ? r : (T <: Complex ? T(r) : r)
+end
+
 # LinearAlgebra sends `dot` of other strided arrays with BLAS eltypes, e.g. views, to its BLAS
 # wrappers, which would take host pointers. Back-ends' own `dot` methods still take precedence.
 for (T, f, g) in ((:Float32, :dot, :gpu_dot), (:Float64, :dot, :gpu_dot),
