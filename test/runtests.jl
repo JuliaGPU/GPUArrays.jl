@@ -86,6 +86,8 @@ testsuite["JLArray/blas1"] = quote
         @test dot(H(S[1:0, 1:0]), H(R[1:0, 1:0])) === zero(typeof(dot(Hermitian(S), Hermitian(R))))
     end
     @test compare(B -> dot(Hermitian(B), Hermitian(B)), JLArray, rand(Bool, 4, 4))
+    @test compare((x, d) -> rdiv!(x, Diagonal(d)), JLArray, rand(Float32, 3), rand(Float32, 1) .+ 1)
+    @test compare((x, d) -> x / Diagonal(d), JLArray, rand(Float32, 3), rand(Float32, 1) .+ 1)
     @testset "operands of different shapes, $T" for T in (Float32, ComplexF32)
         A, x = rand(T, 4, 3), rand(T, 6)
         @test compare((A, x) -> axpy!(T(2), view(A, 1:2, :), x), JLArray, A, x)

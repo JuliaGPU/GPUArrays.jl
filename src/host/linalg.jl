@@ -612,11 +612,11 @@ function gpu_rdiv!(B, A, D::Diagonal)
     n = size(A, 2)
     (k = length(D.diag)) == n || throw(DimensionMismatch(lazy"left hand side has $n columns but D is $k by $k"))
     any(iszero, D.diag) && throw(SingularException(findfirst(iszero, D.diag)))
-    B .= A ./ transpose(D.diag)
+    B .= A ./ (A isa AbstractVector ? D.diag : transpose(D.diag))
 end
 # less specific than the back-ends' methods for their arrays and any Diagonal
-LinearAlgebra.rdiv!(A::AnyStridedGPUMatrix, D::Diagonal) = gpu_rdiv!(A, A, D)
-Base.:(/)(A::Union{AnyStridedGPUMatrix,AdjOrTrans{<:Any,<:AnyStridedGPUMatrix}}, D::Diagonal) =
+LinearAlgebra.rdiv!(A::AnyStridedGPUVecOrMat, D::Diagonal) = gpu_rdiv!(A, A, D)
+Base.:(/)(A::Union{AnyStridedGPUVecOrMat,AdjOrTrans{<:Any,<:AnyStridedGPUMatrix}}, D::Diagonal) =
     gpu_rdiv!(similar(A, typeof(oneunit(eltype(A)) / oneunit(eltype(D)))), A, D)
 
 Base.Array(D::Diagonal{<:Any,<:AbstractGPUVector}) = Matrix(Diagonal(Array(D.diag)))
