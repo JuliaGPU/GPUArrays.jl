@@ -554,15 +554,15 @@ end
         @test R isa Diagonal
         @test Array(R.diag) ≈ kron(a, b)
 
-        # Diagonal*Dense
-        B = rand(T, m, m)
-        R2 = kron(Diagonal(adapt(AT, a)), adapt(AT, B))
-        @test Array(R2) ≈ kron(Matrix(Diagonal(a)), B)
+        # Diagonal*Dense and Dense*Diagonal, also with an isbits diagonal (kept on the host by adapt)
+        for D in (Diagonal(a), Diagonal(1:n)), x in (rand(T, m), rand(T, m, m)), op in (identity, transpose, adjoint)
+            dD, dx = adapt(AT, D), op(adapt(AT, x))
+            @test Array(@inferred kron(dD, dx)) ≈ kron(D, op(x))
+            @test Array(@inferred kron(dx, dD)) ≈ kron(op(x), D)
+        end
 
-        # Dense*Diagonal
+        B = rand(T, m, m)
         A = rand(T, n, n)
-        R3 = kron(adapt(AT, A), Diagonal(adapt(AT, b)))
-        @test Array(R3) ≈ kron(A, Matrix(Diagonal(b)))
 
         # kron! Diagonal*Diagonal
         C1 = Diagonal(adapt(AT, zeros(T, n * m)))
