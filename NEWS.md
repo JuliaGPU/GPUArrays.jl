@@ -5,6 +5,19 @@ newest first, aimed at the authors of back-end packages. For the complete list o
 pull requests, see the [GitHub releases](https://github.com/JuliaGPU/GPUArrays.jl/releases).
 
 
+## v12.4
+
+`dot` works for every pair of `AnyGPUArray`s, i.e. GPU arrays and their wrappers (triangular,
+`Symmetric`, `Hermitian`, `Diagonal`, adjoints, views, reshapes, ...), including mixed pairs,
+instead of falling back to LinearAlgebra's element-by-element loop. Back-ends can delete their
+own `dot` methods for wrapped arrays, such as those for `Symmetric` and `Hermitian` matrices.
+Their methods for strided arrays still take precedence in some cases and should become
+`GPUArrays.blas_dot` methods.
+
+`GPUArrays.blas_dot` and `blas_dotu` are also called with operands that alias, e.g. for
+`dot(x, x)`. `A' + B'` and `A' - B'` use `GPUArrays.blas_geam!` too, and `axpy!` and `axpby!`
+accept operands of the same length but different shapes.
+
 ## v12.3
 
 GPUArrays now implements the LinearAlgebra methods that back-ends used to define in front of

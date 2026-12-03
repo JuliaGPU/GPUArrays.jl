@@ -17,9 +17,11 @@ blas_matrix_layout(A::AbstractVecOrMat) = stride(A, 1) == 1 && stride(A, 2) >= s
 blas_vector_layout(x::AbstractVector) = stride(x, 1) > 0
 blas_vector_layout(x::AbstractArray) = strides(x) == Base.size_to_strides(1, size(x)...)
 blas_vector_operand(x) = x isa AnyStridedGPUArray && !isempty(x) && blas_vector_layout(x)
-blas_vector_operands(x, y) =
+blas_vector_inputs(x, y) =
     eltype(x) == eltype(y) && size(x) == size(y) && blas_vector_operand(x) &&
-    blas_vector_operand(y) && !Base.mightalias(x, y)
+    blas_vector_operand(y)
+# for routines that write to one of the operands
+blas_vector_operands(x, y) = blas_vector_inputs(x, y) && !Base.mightalias(x, y)
 
 # like LinearAlgebra, promote scalars to the output eltype, unless they are of a wider type
 blas_scalar(::Type, x::Bool) = x
@@ -217,7 +219,8 @@ blas_scal!(α, x) = generic_rmul!(x, α)
     GPUArrays.blas_dotu(x, y)
 
 The dot product of `x` and `y`, conjugating `x` (`dot`, which vendor libraries call `dotc` for
-complex numbers) or not (`dotu`).
+complex numbers) or not (`dotu`). Unlike the operands of the other BLAS 1 hooks, `x` and `y`
+can alias, e.g. for `dot(x, x)`.
 """
 blas_dot(x, y) = generic_dot(x, y)
 
