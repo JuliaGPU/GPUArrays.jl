@@ -331,7 +331,11 @@ end
         @test compare(hcat, AT, rand(Float32, 3), rand(Float32, 3, 3))
         @test compare(hcat, AT, rand(Float32, 3, 3), rand(Float32, 3))
         @test compare(hcat, AT, rand(Float32, 3, 3), rand(Float32, 3, 3))
-        #@test compare(hcat, AT, rand(Float32, ), rand(Float32, 3, 3))
+        # like Base, a leading scalar is one row tall and spans the trailing dimensions
+        @test compare_exact(hcat, AT, rand(Float32), rand(Float32, 1, 2, 3))
+        @test compare_exact(hcat, AT, Int16(1), fill(Int32(2), 1, 0, 3, 2))
+        @test_throws DimensionMismatch hcat(1f0, AT(rand(Float32, 3, 3)))
+        @test_throws DimensionMismatch hcat(1f0, AT(rand(Float32, 2, 0)))
         #@test compare(hcat, AT, rand(Float32, 3, 3), rand(Float32))
 
         @test compare(vcat, AT, rand(Float32, 3), rand(Float32, 3))
@@ -339,6 +343,7 @@ end
         @test compare(vcat, AT, rand(Float32, ), rand(Float32, 3))
         @test compare(vcat, AT, rand(Float32, 3), rand(Float32))
         @test compare(vcat, AT, rand(Float32, ), rand(Float32, 3, 3))
+        @test compare(vcat, AT, rand(Float32), rand(Float32, 1, 2, 3))
         #@test compare(vcat, AT, rand(Float32, 3, 3), rand(Float32))
 
         @test compare((a,b) -> cat(a, b; dims=4), AT, rand(Float32, 3, 4), rand(Float32, 3, 4))

@@ -175,10 +175,13 @@ end
 # hacky overloads to make simple vcat and hcat with numbers work as expected.
 # we can't really make this work in general without Base providing
 # a dispatch mechanism for output container type.
+#
+# Like Base, a leading scalar in `vcat` or `hcat` is one element along the first dimension
+# and along the dimension being concatenated, and stretches along every other dimension.
 @inline Base.vcat(a::Number, b::AbstractGPUArray) =
     vcat(fill!(similar(b, typeof(a), (1,size(b)[2:end]...)), a), b)
 @inline Base.hcat(a::Number, b::AbstractGPUArray) =
-    hcat(fill!(similar(b, typeof(a), (size(b)[1:end-1]...,1)), a), b)
+    hcat(fill!(similar(b, typeof(a), (1, 1, size(b)[3:end]...)), a), b)
 
 
 ## reshape
