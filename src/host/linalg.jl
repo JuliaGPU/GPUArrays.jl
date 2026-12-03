@@ -105,12 +105,13 @@ function transpose_f!(f, B::AnyGPUMatrix{T}, A::AnyGPUMatrix{T}) where T
     B
 end
 
-function Base.copyto!(A::AbstractGPUArray{T,N}, B::Adjoint{T, <: AbstractGPUArray{T,N}}) where {T,N}
-    adjoint!(A, B.parent)
-end
-
-function Base.copyto!(A::AbstractGPUArray{T,N}, B::Transpose{T, <: AbstractGPUArray{T,N}}) where {T,N}
-    transpose!(A, B.parent)
+# `copyto!` copies all of the source in linear order into the leading elements of a
+# destination of any shape. Only when the shapes match can the wrapper be applied in place.
+for (W, f!) in ((:Adjoint, :adjoint!), (:Transpose, :transpose!))
+    @eval function Base.copyto!(A::AbstractGPUArray{T,N}, B::$W{T, <:AbstractGPUArray{T,N}}) where {T,N}
+        axes(A) == axes(B) && return $f!(A, parent(B))
+        copyto!(A, 1, Base.unalias(A, B), 1, length(B))
+    end
 end
 
 function Base.copyto!(A::Array{T,N}, B::Adjoint{T, <:AbstractGPUArray{T,N}}) where {T,N}

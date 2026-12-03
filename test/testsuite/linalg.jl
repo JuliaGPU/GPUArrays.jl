@@ -21,6 +21,22 @@
         if ComplexF32 in eltypes
             @test compare(adjoint!, AT, rand(ComplexF32, 70, 45), rand(ComplexF32, 45, 70))
         end
+
+        # like Base, `copyto!` copies all of the wrapped source in linear order into the
+        # leading elements of a destination of any shape
+        @testset "copyto! from $f of a differently-shaped source" for f in (adjoint, transpose)
+            copy_wrapped!(x, y) = copyto!(x, f(y))
+            @test compare(copy_wrapped!, AT, rand(Float32, 0), rand(Float32, 0))
+            @test compare(copy_wrapped!, AT, rand(Float32, 40), rand(Float32, 32))
+            @test compare(copy_wrapped!, AT, rand(Float32, 2, 3), rand(Float32, 2, 2))
+            @test compare(copy_wrapped!, AT, rand(Float32, 70, 50), rand(Float32, 45, 70))
+            if ComplexF32 in eltypes
+                @test compare(copy_wrapped!, AT, rand(ComplexF32, 32), rand(ComplexF32, 32))
+                @test compare(copy_wrapped!, AT, rand(ComplexF32, 3, 3), rand(ComplexF32, 2, 3))
+            end
+            @test_throws BoundsError copyto!(AT(rand(Float32, 2, 1)), f(AT(rand(Float32, 2, 2))))
+            @test compare(x -> copyto!(x, f(x)), AT, rand(Float32, 2, 3))
+        end
     end
 
     @testset "tr" begin
