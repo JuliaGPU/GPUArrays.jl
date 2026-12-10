@@ -358,6 +358,15 @@ end
         @test_throws Exception reshape(AT(rand(Float32, 10)), (10,2))
     end
 
+    @testset "stack" begin
+        # along every dimension, not only a new trailing one
+        for sz in ((3,), (3, 4), (2, 3, 2)), dims in 1:length(sz)+1
+            @test compare(x -> stack(_ -> x, 1:2; dims), AT, rand(Float32, sz...))
+            @test compare((x, y) -> stack((x, y); dims), AT, rand(Float32, sz...), rand(Float32, sz...))
+        end
+        @test_throws DimensionMismatch stack((AT(rand(Float32, 3)), AT(rand(Float32, 4))); dims = 1)
+    end
+
     AT <: AbstractGPUArray && @testset "ntuple test" begin
         result = AT(Vector{NTuple{3, Float32}}(undef, 1))
         ntuple_test(get_backend(result))(result, Val(3); ndrange = 1)
