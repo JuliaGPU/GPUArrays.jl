@@ -199,6 +199,26 @@ function Base.reshape(a::AbstractGPUArray{T,M}, dims::NTuple{N,Int}) where {T,N,
 end
 
 
+## stack
+
+# Julia 1.14 copies each slice of `stack(...; dims)` element by element when `dims` isn't
+# the trailing dimension (JuliaLang/julia#64622), so copy each slice with a single `copyto!`
+# into the slice of the output, like Julia 1.13 does
+@static if isdefined(Base, :_dim_stack_slice!)
+    function Base._dim_stack!(dims::Int, B::AbstractGPUArray, x1, xrest)
+        ax1 = Base._iterator_axes(x1)
+        i = firstindex(B, dims)
+        copyto!(selectdim(B, dims, i), x1)
+        for x in xrest
+            Base._stack_size_check(x, ax1)
+            i += 1
+            copyto!(selectdim(B, dims, i), x)
+        end
+        return nothing
+    end
+end
+
+
 ## reinterpret
 
 function Base.reinterpret(::Type{T}, a::AbstractGPUArray{S,N}) where {T,S,N}
