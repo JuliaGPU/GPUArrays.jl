@@ -183,6 +183,39 @@ end
 @inline Base.hcat(a::Number, b::AbstractGPUArray) =
     hcat(fill!(similar(b, typeof(a), (1, 1, size(b)[3:end]...)), a), b)
 
+# Base fills the result of `[a;; b]` one element at a time, and since Julia 1.12 also that of
+# `[a b; c d]`, so build them from `hcat`, `vcat` and `cat` instead. Blocks are converted to
+# the common element type first, as concatenating in stages would otherwise round values
+# that only the final element type can hold.
+function Base.hvcat(rows::Tuple{Vararg{Int}}, a::AnyGPUArray, as::AnyGPUArray...)
+    as = (a, as...)
+    sum(rows) == length(as) || throw(DimensionMismatch(
+        "expected $(sum(rows)) blocks for rows $rows, got $(length(as))"))
+    T = promote_type(map(eltype, as)...)
+    as = map(x -> convert(AbstractArray{T}, x), as)
+    offsets = cumsum((0, rows...))
+    return vcat((hcat(as[(offsets[i] + 1):offsets[i + 1]]...) for i in eachindex(rows))...)
+end
+
+Base.hvncat(dim::Int, a::AnyGPUArray, as::AnyGPUArray...) = cat(a, as...; dims = dim)
+
+# `dims` counts the blocks along each dimension. With `row_first`, they're given row by row,
+# so the runs of consecutive blocks are rows to be concatenated along the second dimension.
+function Base.hvncat(dims::Tuple{Vararg{Int}}, row_first::Bool, a::AnyGPUArray,
+                     as::AnyGPUArray...)
+    as = (a, as...)
+    prod(dims) == length(as) || throw(DimensionMismatch(
+        "expected $(prod(dims)) blocks for shape $dims, got $(length(as))"))
+    T = promote_type(map(eltype, as)...)
+    blocks = [convert(AbstractArray{T}, x) for x in as]
+    order = row_first && length(dims) > 1 ? (2, 1, 3:length(dims)...) : 1:length(dims)
+    for d in order
+        n = dims[d]
+        blocks = [cat(blocks[i:(i + n - 1)]...; dims = d) for i in 1:n:length(blocks)]
+    end
+    return only(blocks)
+end
+
 
 ## reshape
 
