@@ -1,0 +1,40 @@
+name: Documentation
+
+on:
+  push:
+    branches:
+    - main
+    # Documenter only deploys the versioned (and stable) documentation from tag builds.
+    # Subpackages are tagged as e.g. `JLArrays-v0.5.0`, which Documenter wouldn't deploy.
+    tags: 'v*'
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # don't cancel deployments from main
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  docs:
+    name: Documentation
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1.10'
+      - name: Develop packages
+        run: |
+          julia -e "
+            using Pkg
+            Pkg.develop([PackageSpec(; name=basename(splitext(path)[1]), path) for path in ARGS])
+          " ../GPUArrays.jl lib/GPUArraysCore
+      - name: Install dependencies
+        run: julia --project=docs/ -e 'using Pkg; Pkg.instantiate()'
+      - name: Build and deploy
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }}
+        run: julia --project=docs/ docs/make.jl
