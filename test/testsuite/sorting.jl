@@ -1,6 +1,7 @@
 @testsuite "sorting/sort" (AT, eltypes)->begin
-    @testset "$ET" for ET in eltypes
-        ET <: Real || continue      # only orderable element types
+    # orderable element types, of one width each: AcceleratedKernels' tests cover its sorting
+    # algorithms for each key width
+    @testset "$ET" for ET in representative_eltypes(filter(T -> T <: Real, eltypes))
 
         range = ET <: AbstractFloat ? ET : (ET(1):ET(100))
 
