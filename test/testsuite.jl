@@ -96,6 +96,18 @@ supported_eltypes() = (Int16, Int32, Int64,
                        ComplexF16, ComplexF32, ComplexF64,
                        Complex{Int16}, Complex{Int32}, Complex{Int64})
 
+# The element types for tests of code that only depends on the kind of element type: `eltypes`
+# without the integer, real and complex types of other widths than Int32, Float16 and Float32
+# (except for those in `keep`), which take the same code paths. Every element type compiles
+# its own kernels, which dominates the test time on GPUs. Types that a back-end adds are kept,
+# and all of `eltypes` are if none of them would be.
+const redundant_eltypes = (Int16, Int64, Int128, Float64,
+                           ComplexF16, ComplexF64, Complex{Int16}, Complex{Int64})
+function representative_eltypes(eltypes; keep=())
+    typs = filter(T -> T in keep || !(T in redundant_eltypes), eltypes)
+    return isempty(typs) ? eltypes : typs
+end
+
 # derived sparse container types that are supported by the array type
 sparse_types(::Type{AT}) where {AT} = ()
 
