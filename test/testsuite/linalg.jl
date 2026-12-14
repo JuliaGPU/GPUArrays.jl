@@ -326,7 +326,10 @@ end
                 mul!(E, TR1(collect(A)), TR2(collect(B)), 3, 2)
                 @test collect(Et) ≈ E
             end
-            @testset "matmul! is write-only for β=0 ($TR1 x $TR2)" for T in (Float32, ComplexF32), TR1 in (UpperTriangular, LowerTriangular, UnitUpperTriangular, UnitLowerTriangular), TR2 in (UpperTriangular, LowerTriangular, UnitUpperTriangular, UnitLowerTriangular)
+            # (β=0 only changes how the kernels store the result, so each wrapper on either side,
+            # in products of the same and of opposite triangles, covers it; every pair compiles
+            # its own kernels)
+            @testset "matmul! is write-only for β=0 ($TR1 x $TR2)" for T in (Float32, ComplexF32), (TR1, TR2) in zip((UpperTriangular, LowerTriangular, UnitUpperTriangular, UnitLowerTriangular), (UnitUpperTriangular, UnitLowerTriangular, LowerTriangular, UpperTriangular))
                 if !(T in eltypes)
                     continue
                 end
