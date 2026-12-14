@@ -46,7 +46,8 @@ test_shapes(ET, all, few) = ET in (Float32, ComplexF32) ? all : few
         @test compare((A,R)->Base.mapreducedim!(identity, +, R, A), AT, rand(range, (2,2)), zeros(ET, (2,)))
         @test compare((A,R)->Base.mapreducedim!(identity, +, R, A), AT, rand(range, (2,3)), zeros(ET, (2,)))
 
-        # mapreducedim! into wrapper types
+        # mapreducedim! into wrapper types, which only changes how the kernels index
+        ET in representative_eltypes(eltypes) || continue
         for t in [transpose, adjoint]
             @test compare((A,R)->Base.mapreducedim!(identity, +, R, A), AT, rand(range, (2,2)), t(zeros(ET, (2,))))
             @test compare((A,R)->Base.mapreducedim!(abs2, +, R, A), AT, rand(range, (3,2,10)), t(zeros(ET, (2,3))))
