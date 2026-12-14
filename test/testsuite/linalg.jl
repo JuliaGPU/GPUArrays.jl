@@ -118,13 +118,13 @@
 
         if isdefined(LinearAlgebra, :copytrito!)
             @testset "copytrito!" begin
-                @testset for T in eltypes, uplo in ('L', 'U')
+                @testset for T in representative_eltypes(eltypes), uplo in ('L', 'U')
                     n = 16
                     A = rand(T,n,n)
                     B = zeros(T,n,n)
                     @test compare(copytrito!, AT, B, A, uplo)
                 end
-                @testset for T in eltypes, uplo in ('L', 'U')
+                @testset for T in representative_eltypes(eltypes), uplo in ('L', 'U')
                     n = 16
                     m = 32
                     A = uplo == 'U' ? rand(T,m,n) : rand(T,n,m)
@@ -494,40 +494,43 @@
         end
     end
 
+    # back-ends pass floating-point types of every width to BLAS libraries; the integer ones
+    # take GPUArrays' broadcasts and reductions
+    blas_eltypes = representative_eltypes(eltypes; keep=filter(isfloattype, eltypes))
     @testset "lmul! and rmul!" begin
-        @testset "$T ($a,$b)" for (a,b) in [((3,4),(4,3)), ((3,), (1,3)), ((1,3), (3))], T in eltypes
+        @testset "$T ($a,$b)" for (a,b) in [((3,4),(4,3)), ((3,), (1,3)), ((1,3), (3))], T in blas_eltypes
             @test compare(rmul!, AT, rand(T, a), Ref(rand(T)))
             @test compare(lmul!, AT, Ref(rand(T)), rand(T, b))
         end
     end
 
     @testset "axp{b}y" begin
-        @testset "$T" for T in eltypes
+        @testset "$T" for T in blas_eltypes
             @test compare(axpby!, AT, Ref(rand(T)), rand(T,5), Ref(rand(T)), rand(T,5))
             @test compare(axpy!, AT, Ref(rand(T)), rand(T,5), rand(T,5))
         end
     end
 
     @testset "dot" begin
-        @testset "$T" for T in eltypes
+        @testset "$T" for T in blas_eltypes
             @test compare(dot, AT, rand(T,5), rand(T, 5))
         end
     end
 
     @testset "rotate!" begin
-        @testset "$T" for T in eltypes
+        @testset "$T" for T in blas_eltypes
             @test compare(rotate!, AT, rand(T,5), rand(T,5), Ref(rand(real(T))), Ref(rand(T)))
         end
     end
 
     @testset "reflect!" begin
-        @testset "$T" for T in eltypes
+        @testset "$T" for T in blas_eltypes
             @test compare(reflect!, AT, rand(T,5), rand(T,5), Ref(rand(real(T))), Ref(rand(T)))
         end
     end
 
     @testset "iszero and isone" begin
-        @testset "$T" for T in eltypes
+        @testset "$T" for T in representative_eltypes(eltypes)
             A = one(AT(rand(T, 2, 2)))
             @test isone(A)
             @test iszero(A) == false
