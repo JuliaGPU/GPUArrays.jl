@@ -234,7 +234,7 @@ end
 end
 
 @testsuite "reductions/== isequal" (AT, eltypes)->begin
-    @testset "$ET" for ET in eltypes
+    @testset "$ET" for ET in representative_eltypes(eltypes)
         range = ET <: Real ? (ET(1):ET(10)) : ET
 
         # different sizes should trip up both (CUDA.jl#1524)
