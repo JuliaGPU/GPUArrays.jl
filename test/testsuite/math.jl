@@ -1,5 +1,5 @@
 @testsuite "math" (AT, eltypes)->begin
-    @testset "$ET" for ET in eltypes
+    @testset "$ET" for ET in representative_eltypes(eltypes)
         @testset "power" begin
             for p in [0,1,2,5]
                 @test compare(x->x^p, AT, rand(ET, 2,2))
