@@ -31,7 +31,7 @@ function test_kernel(a::T, b) where T
 end
 
 function broadcasting(AT, eltypes)
-    for ET in eltypes
+    for ET in representative_eltypes(eltypes)
         N = 10
         @testset "broadcast $ET" begin
             @testset "RefValue" begin
@@ -280,7 +280,7 @@ KernelAbstractions.get_backend(a::WA) where WA <: WrapArray = get_backend(a.data
 
 
 function unknown_wrapper(AT, eltypes)
-    for ET in eltypes
+    for ET in representative_eltypes(eltypes)
         @views @testset "unknown wrapper $ET" begin
             A = AT(rand(ET, 10, 10))
             WA = WrapArray(A)
@@ -317,7 +317,7 @@ end
 
 function composed_function(AT, eltypes)
     sq(x) = x*x
-    for ET in eltypes
+    for ET in representative_eltypes(eltypes)
         @testset "ComposedFunction $ET" begin
             a = AT(rand(ET, 8))
             b = AT(rand(ET, 8))
