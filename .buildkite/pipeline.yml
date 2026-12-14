@@ -250,6 +250,7 @@ steps:
                     Pkg.develop("Metal")
                     Pkg.activate(package)
                     Pkg.develop([PackageSpec(path=gpuarrays), PackageSpec(path=gpuarrayscore)])
+                    Pkg.add(url="https://github.com/JuliaGPU/GPUCompiler.jl", rev="tb/iddict-invalidation")
                     TestEnv.activate()
                   catch err
                     @error "Could not install Metal.jl" exception=(err,catch_backtrace())
