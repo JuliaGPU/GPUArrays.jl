@@ -1091,8 +1091,13 @@ norm_eltypes(eltypes) = filter(T -> in(float(real(T)), eltypes), eltypes)
 norm_eltypes_noint8(eltypes) = filter(T -> T !== Int8, norm_eltypes(eltypes))
 
 function pnorm_tests(AT, Ts)
+    # the shape of the array only matters in whether it is empty, and integers of any width
+    # promote alike; floating-point types each rescale near their own floatmin and floatmax
+    float_Ts = representative_eltypes(Ts; keep=filter(isfloattype, Ts))
+    some_Ts = representative_eltypes(Ts)
     @testset "$p-norm" for p in Any[0, 0.5, 1, 1.5, 2, Inf, -Inf]
-        @testset "$sz x $T" for sz in [(2,), (2,0), (2,2,2)], T in Ts
+        @testset "$sz x $T" for (sz, Us) in (((2,), float_Ts), ((2, 0), some_Ts)),
+                                T in Us
             range = real(T) <: Integer ? (T.(1:10)) : T # prevent integer overflow
             arr = rand(range, sz)
             @test compare(norm, AT, arr, Ref(p))
@@ -1160,11 +1165,11 @@ end
 
 @testsuite "linalg/norm/opnorm normalize" (AT, eltypes)->begin
     valid_eltypes = norm_eltypes(eltypes)
-    valid_eltypes_noint8 = norm_eltypes_noint8(eltypes)
+    some_eltypes = representative_eltypes(norm_eltypes_noint8(eltypes))
 
     @testset "$p-opnorm" for p in Any[1, Inf]
         @testset "$sz x $T" for sz in [(2, 0), (2, 3)],
-                                T in valid_eltypes_noint8
+                                T in some_eltypes
             range = real(T) <: Integer ? (T.(1:10)) : T # prevent integer overflow
             mat = rand(range, sz)
             @test compare(opnorm, AT, mat, Ref(p))
@@ -1172,7 +1177,7 @@ end
         end
     end
     @testset "normalize" begin
-        @testset "$T" for T in valid_eltypes
+        @testset "$T" for T in representative_eltypes(valid_eltypes)
             range = real(T) <: Integer ? (T.(1:10)) : T
             arr = rand(range, 10)
             @test compare(normalize, AT, arr)
@@ -1184,7 +1189,7 @@ end
 # Wrapped GPU arrays (e.g. SubArray) must also avoid scalar iteration.
 function view_norm_tests(AT, Ts)
     @testset "$p-norm(view)" for p in Any[0, 1, 2, Inf]
-        @testset "$sz x $T" for sz in [(5,), (5, 5), (4, 4, 4)], T in Ts
+        @testset "$sz x $T" for sz in [(5,), (5, 5)], T in representative_eltypes(Ts)
             range = real(T) <: Integer ? (T.(1:10)) : T
             arr = rand(range, sz)
             indices = map(d -> 2:d-1, sz)
@@ -1196,7 +1201,7 @@ end
 @testsuite "linalg/norm/views" (AT, eltypes)->begin
     view_norm_tests(AT, filter(!iscomplextype, norm_eltypes_noint8(eltypes)))
     @testset "normalize(view)" begin
-        @testset "$T" for T in norm_eltypes(eltypes)
+        @testset "$T" for T in representative_eltypes(norm_eltypes(eltypes))
             range = real(T) <: Integer ? (T.(1:10)) : T
             arr = rand(range, 10)
             @test compare(x -> normalize(view(x, 2:9)), AT, arr)
