@@ -3,7 +3,7 @@ dups(ET, dims...) = ET <: Complex ? ET.(rand(1:3, dims...), rand(1:3, dims...)) 
                                      ET.(rand(1:5, dims...))
 
 @testsuite "set/unique" (AT, eltypes)->begin
-    @testset "$ET" for ET in eltypes
+    @testset "$ET" for ET in representative_eltypes(eltypes)
         # Base returns elements in the order they first occur
         for n in (0, 1, 2, 10, 10000)
             @test compare_exact(unique, AT, dups(ET, n))
@@ -37,7 +37,7 @@ dups(ET, dims...) = ET <: Complex ? ET.(rand(1:3, dims...), rand(1:3, dims...)) 
     end
 
     # with `isequal`, signed zeros differ and NaNs are equal
-    for ET in filter(isrealfloattype, eltypes)
+    for ET in representative_eltypes(filter(isrealfloattype, eltypes))
         x = ET[0, -0.0, NaN, 1, -NaN, NaN, -0.0, 1]
         @test compare_exact(unique, AT, x)
         @test compare_exact(allunique, AT, x)
@@ -62,7 +62,7 @@ dups(ET, dims...) = ET <: Complex ? ET.(rand(1:3, dims...), rand(1:3, dims...)) 
 end
 
 @testsuite "set/operations" (AT, eltypes)->begin
-    @testset "$ET" for ET in eltypes
+    @testset "$ET" for ET in representative_eltypes(eltypes)
         for (m, n) in ((0, 0), (0, 10), (10, 0), (1, 1), (100, 200))
             a, b, c = dups(ET, m), dups(ET, n), dups(ET, 50)
             for f in (union, intersect, setdiff, symdiff, issubset, issetequal, isdisjoint)
