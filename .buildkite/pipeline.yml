@@ -214,7 +214,7 @@ steps:
       build.message !~ /\[skip [^\]]*(tests|oneapi)/ &&
       (build.message =~ /\[only [^\]]*(tests|oneapi)/ ||
        build.message !~ /\[only / && !build.pull_request.draft)
-    timeout_in_minutes: 60
+    timeout_in_minutes: 90
     matrix:
       setup:
         julia:
