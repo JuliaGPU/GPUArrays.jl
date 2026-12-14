@@ -839,9 +839,12 @@ end
     m, k, n = 33, 17, 5
     # size of the stored array such that f(A) is m×k
     opsize(f, m, k) = f === identity ? (m, k) : (k, m)
+    # one type of each kind for the generic kernels, plus those that back-ends pass to a BLAS
+    # library (narrow integer products are tested in "linalg/mul!/integer-accumulate")
+    mul_eltypes = representative_eltypes(eltypes; keep=(Float64, ComplexF64))
 
     # vector-matrix
-    @testset "$T gemv y := $f(A) * x * a + y * b" for f in (identity, transpose, adjoint), T in eltypes
+    @testset "$T gemv y := $f(A) * x * a + y * b" for f in (identity, transpose, adjoint), T in mul_eltypes
         y, A, x = rand(T, m), rand(T, opsize(f, m, k)...), rand(T, k)
 
         # workaround for https://github.com/JuliaLang/julia/issues/35163#issue-584248084
@@ -891,9 +894,11 @@ end
 @testsuite "linalg/mul!/gemm" (AT, eltypes)->begin
     m, k, n = 33, 17, 5
     opsize(f, m, k) = f === identity ? (m, k) : (k, m)
+    # see "linalg/mul!/gemv"
+    mul_eltypes = representative_eltypes(eltypes; keep=(Float64, ComplexF64))
 
     # matrix-matrix
-    @testset "$T gemm C := $f(A) * $g(B) * a + C * b" for f in (identity, transpose, adjoint), g in (identity, transpose, adjoint), T in eltypes
+    @testset "$T gemm C := $f(A) * $g(B) * a + C * b" for f in (identity, transpose, adjoint), g in (identity, transpose, adjoint), T in mul_eltypes
         A, B, C = rand(T, opsize(f, m, k)...), rand(T, opsize(g, k, n)...), rand(T, m, n)
 
         # workaround for https://github.com/JuliaLang/julia/issues/35163#issue-584248084
@@ -905,8 +910,9 @@ end
         @test typeof(AT(rand(T, 3, 3)) * AT(rand(T, 3, 3))) <: AbstractMatrix
     end
     # large enough for the blocked kernel, with a partial tile in every dimension. these
-    # combinations load either operand along either dimension, and conjugate both.
-    @testset "$T gemm C := $f(A) * $g(B) * a + C * b, large" for (f, g) in ((identity, identity), (transpose, identity), (identity, adjoint), (adjoint, transpose)), T in eltypes
+    # combinations load either operand along either dimension, and conjugate both. (64-bit
+    # scalars take the coalesced kernel instead, which Int64 tests where Float64 goes to BLAS.)
+    @testset "$T gemm C := $f(A) * $g(B) * a + C * b, large" for (f, g) in ((identity, identity), (transpose, identity), (identity, adjoint), (adjoint, transpose)), T in representative_eltypes(eltypes; keep=(Float64, ComplexF64, Int64))
         M, K, N = 1029, 17, 513
         A, B, C = rand(T, opsize(f, M, K)...), rand(T, opsize(g, K, N)...), rand(T, M, N)
         T <: Integer && (A .%= T(10); B .%= T(10); C .%= T(10))
@@ -919,7 +925,7 @@ end
         C = rand(T, m, n)
         @test compare(mul!, AT, C, rand(T, m, 0), rand(T, 0, n), Ref(T(4)), Ref(T(5)))
     end
-    @testset "$(complex(T)), $(complex(T)), $T gemm C := A * B * a + C * b" for T in filter(T-><:(T, Real) && <:(T, AbstractFloat), eltypes)
+    @testset "$(complex(T)), $(complex(T)), $T gemm C := A * B * a + C * b" for T in filter(T-><:(T, Real) && <:(T, AbstractFloat), mul_eltypes)
         Tc = complex(T)
         A, B, C = rand(Tc, m, k), rand(T, k, n), rand(Tc, m, n)
 
