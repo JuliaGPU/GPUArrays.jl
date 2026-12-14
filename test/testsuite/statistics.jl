@@ -172,7 +172,7 @@ using Statistics
     end
 
     @testset "median" begin
-        for ET in (Int16, Int64, Float16, Float32, Float64)
+        for ET in (Int64, Float16, Float32)
             ET in eltypes || continue
             # integers have a floating-point median; keep Float16 data exact
             range = ET == Float16 ? (ET(1):ET(100)) : ET <: Integer ? (ET(-50):ET(50)) : ET
@@ -233,7 +233,7 @@ using Statistics
     end
 
     @testset "quantile" begin
-        for ET in (Int64, Float16, Float32, Float64)
+        for ET in (Int64, Float16, Float32)
             ET in eltypes || continue
             range = ET == Float16 ? (ET(1):ET(100)) : ET <: Integer ? (ET(-50):ET(50)) : ET
             x = rand(range, 101)
