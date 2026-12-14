@@ -247,7 +247,8 @@ steps:
                 withenv("JULIA_PKG_PRECOMPILE_AUTO" => 0,
                         "JULIA_PKG_DEVDIR" => devdir) do
                   try
-                    Pkg.develop(url="https://github.com/JuliaGPU/Metal.jl", rev="tb/recompile-diagnostics")
+                    run(Cmd(["git", "clone", "--depth=1", "--branch=tb/recompile-diagnostics", "https://github.com/JuliaGPU/Metal.jl", package]))
+                    Pkg.develop(path=package)
                     Pkg.activate(package)
                     Pkg.develop([PackageSpec(path=gpuarrays), PackageSpec(path=gpuarrayscore)])
                     TestEnv.activate()
