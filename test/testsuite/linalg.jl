@@ -609,6 +609,53 @@ end
             @test isone(A) == false
         end
     end
+
+    @testset "det, logdet and logabsdet" begin
+        @testset "$T" for T in filter(in(eltypes), (Float32, ComplexF32))
+            S = rand(T, 8, 8)
+            S = S * S' + 8I
+            # even and odd row swaps, a negative pivot, and a singular matrix
+            for A in (S, T[0 1; 1 0] + T(0.1)I, T[-2 1; 1 3], T[1 2; 2 4])
+                F = lu(A; check=false)
+                dF = LU(AT(F.factors), AT(F.ipiv), F.info)
+                @test det(dF) ≈ det(F)
+                @test all(logabsdet(dF) .≈ logabsdet(F))
+            end
+            F = lu(S)
+            @test logdet(LU(AT(F.factors), AT(F.ipiv), F.info)) ≈ logdet(F)
+            # factors in a strided view, as `lu!` of a view returns them
+            dV = view(AT([F.factors; zeros(T, 1, 8)]), 1:8, :)
+            @test det(LU(dV, AT(F.ipiv), F.info)) ≈ det(F)
+
+            C = cholesky(S)
+            dC = Cholesky(AT(C.factors), C.uplo, C.info)
+            @test det(dC) ≈ det(C)
+            @test logdet(dC) ≈ logdet(C)
+            @test all(logabsdet(dC) .≈ logabsdet(C))
+            dV = view(AT([C.factors; zeros(T, 1, 8)]), 1:8, :)
+            @test det(Cholesky(dV, C.uplo, C.info)) ≈ det(C)
+
+            # an odd number of negative diagonal entries
+            A = rand(T, 7, 7) - 2I
+            @testset "$f $g" for f in (UpperTriangular, LowerTriangular),
+                              g in (identity, adjoint, transpose)
+                @test all(logabsdet(f(g(AT(A)))) .≈ logabsdet(f(g(A))))
+            end
+        end
+
+        # products keep the element type, as in LinearAlgebra, instead of widening it
+        if Int32 in eltypes
+            A = Int32[2 1; 0 -3]
+            F = LU(A, Int32[1, 2], 0)
+            dF = LU(AT(A), AT(Int32[1, 2]), 0)
+            @test det(dF) === det(F)
+            # the logarithms of integers are `Float64`s
+            if Float64 in eltypes
+                @test logabsdet(dF)[2] === logabsdet(F)[2]
+                @test logabsdet(UpperTriangular(AT(A)))[2] === logabsdet(UpperTriangular(A))[2]
+            end
+        end
+    end
 end
 
 @testsuite "linalg/kron" (AT, eltypes) -> begin
