@@ -347,6 +347,37 @@ end
         #@test compare(vcat, AT, rand(Float32, 3, 3), rand(Float32))
 
         @test compare((a,b) -> cat(a, b; dims=4), AT, rand(Float32, 3, 4), rand(Float32, 3, 4))
+
+        # block concatenation
+        @test compare((a, b, c, d) -> [a b; c d], AT, rand(Float32, 2, 3), rand(Float32, 2, 1),
+                      rand(Float32, 1, 3), rand(Float32, 1, 1))
+        @test compare((a, b, c) -> [a b; c], AT, rand(Float32, 2, 2), rand(Float32, 2, 1),
+                      rand(Float32, 1, 3))
+        @test compare((a, b, c) -> [a b; c'], AT, rand(Float32, 2, 2), rand(Float32, 2, 1),
+                      rand(Float32, 3))
+        @test compare((a, b) -> [a;; b], AT, rand(Float32, 3), rand(Float32, 3))
+        @test compare((a, b) -> [a;;; b], AT, rand(Float32, 2, 2), rand(Float32, 2, 2))
+        @test compare((a, b, c, d, e, f, g, h) -> [a b; c d;;; e f; g h], AT,
+                      (rand(Float32, 2, 2) for _ in 1:8)...)
+        @test compare((a, b, c, d) -> [a; b;; c; d], AT, (rand(Float32, 2, 2) for _ in 1:4)...)
+        @test compare_exact((a, b) -> [a;; b], AT, rand(Float32, 2), rand(Int32, 2))
+        # rows whose blocks have different widths, so the column boundaries don't line up
+        @test compare((a, b, c, d) -> [a b; c d;;; a b; c d], AT, rand(Float32, 2, 1),
+                      rand(Float32, 2, 2), rand(Float32, 2, 2), rand(Float32, 2, 1))
+        if Float64 in eltypes
+            # promoting one row at a time would round 2^24 + 1 to Float32
+            @test compare_exact((a, b, c) -> [a b; c], AT, [16_777_217], Float32[0],
+                                zeros(1, 2))
+            @test compare_exact((a, b, c, d) -> [a; b;; c; d], AT, [16_777_217], Float32[0],
+                                [0.0], [0.0])
+        end
+        @test_throws DimensionMismatch [AT(rand(Float32, 2, 2)) AT(rand(Float32, 2, 2));
+                                        AT(rand(Float32, 2, 3)) AT(rand(Float32, 3, 3))]
+        # before Julia 1.12, Base throws a `BoundsError` for too few blocks and ignores extra ones
+        if AT <: AbstractGPUArray
+            @test_throws DimensionMismatch hvcat((2, 2), (AT(rand(Float32, 2, 2)) for _ in 1:3)...)
+            @test_throws DimensionMismatch hvcat((2, 2), (AT(rand(Float32, 2, 2)) for _ in 1:5)...)
+        end
     end
 
     @testset "reshape" begin
