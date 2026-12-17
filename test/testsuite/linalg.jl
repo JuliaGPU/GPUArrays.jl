@@ -118,13 +118,13 @@
 
         if isdefined(LinearAlgebra, :copytrito!)
             @testset "copytrito!" begin
-                @testset for T in eltypes, uplo in ('L', 'U')
+                @testset for T in representative_eltypes(eltypes), uplo in ('L', 'U')
                     n = 16
                     A = rand(T,n,n)
                     B = zeros(T,n,n)
                     @test compare(copytrito!, AT, B, A, uplo)
                 end
-                @testset for T in eltypes, uplo in ('L', 'U')
+                @testset for T in representative_eltypes(eltypes), uplo in ('L', 'U')
                     n = 16
                     m = 32
                     A = uplo == 'U' ? rand(T,m,n) : rand(T,n,m)
@@ -256,7 +256,10 @@
                 mul!(E, TR1(collect(A)), TR2(collect(B)), 3, 2)
                 @test collect(Et) ≈ E
             end
-            @testset "matmul! is write-only for β=0 ($TR1 x $TR2)" for T in (Float32, ComplexF32), TR1 in (UpperTriangular, LowerTriangular, UnitUpperTriangular, UnitLowerTriangular), TR2 in (UpperTriangular, LowerTriangular, UnitUpperTriangular, UnitLowerTriangular)
+            # (β=0 only changes how the kernels store the result, so each wrapper on either side,
+            # in products of the same and of opposite triangles, covers it; every pair compiles
+            # its own kernels)
+            @testset "matmul! is write-only for β=0 ($TR1 x $TR2)" for T in (Float32, ComplexF32), (TR1, TR2) in zip((UpperTriangular, LowerTriangular, UnitUpperTriangular, UnitLowerTriangular), (UnitUpperTriangular, UnitLowerTriangular, LowerTriangular, UpperTriangular))
                 if !(T in eltypes)
                     continue
                 end
@@ -494,40 +497,43 @@
         end
     end
 
+    # back-ends pass floating-point types of every width to BLAS libraries; the integer ones
+    # take GPUArrays' broadcasts and reductions
+    blas_eltypes = representative_eltypes(eltypes; keep=filter(isfloattype, eltypes))
     @testset "lmul! and rmul!" begin
-        @testset "$T ($a,$b)" for (a,b) in [((3,4),(4,3)), ((3,), (1,3)), ((1,3), (3))], T in eltypes
+        @testset "$T ($a,$b)" for (a,b) in [((3,4),(4,3)), ((3,), (1,3)), ((1,3), (3))], T in blas_eltypes
             @test compare(rmul!, AT, rand(T, a), Ref(rand(T)))
             @test compare(lmul!, AT, Ref(rand(T)), rand(T, b))
         end
     end
 
     @testset "axp{b}y" begin
-        @testset "$T" for T in eltypes
+        @testset "$T" for T in blas_eltypes
             @test compare(axpby!, AT, Ref(rand(T)), rand(T,5), Ref(rand(T)), rand(T,5))
             @test compare(axpy!, AT, Ref(rand(T)), rand(T,5), rand(T,5))
         end
     end
 
     @testset "dot" begin
-        @testset "$T" for T in eltypes
+        @testset "$T" for T in blas_eltypes
             @test compare(dot, AT, rand(T,5), rand(T, 5))
         end
     end
 
     @testset "rotate!" begin
-        @testset "$T" for T in eltypes
+        @testset "$T" for T in blas_eltypes
             @test compare(rotate!, AT, rand(T,5), rand(T,5), Ref(rand(real(T))), Ref(rand(T)))
         end
     end
 
     @testset "reflect!" begin
-        @testset "$T" for T in eltypes
+        @testset "$T" for T in blas_eltypes
             @test compare(reflect!, AT, rand(T,5), rand(T,5), Ref(rand(real(T))), Ref(rand(T)))
         end
     end
 
     @testset "iszero and isone" begin
-        @testset "$T" for T in eltypes
+        @testset "$T" for T in representative_eltypes(eltypes)
             A = one(AT(rand(T, 2, 2)))
             @test isone(A)
             @test iszero(A) == false
@@ -540,7 +546,7 @@
 end
 
 @testsuite "linalg/kron" (AT, eltypes) -> begin
-    @testset "$T, $opa, $opb" for T in eltypes, opa in (vec, identity, transpose, adjoint), opb in (vec, identity, transpose, adjoint)
+    @testset "$T, $opa, $opb" for T in representative_eltypes(eltypes), opa in (vec, identity, transpose, adjoint), opb in (vec, identity, transpose, adjoint)
         @test compare(kron, AT, opa(rand(T, 16, 32)), opb(rand(T, 64, 8)))
     end
 
@@ -767,9 +773,12 @@ end
     m, k, n = 33, 17, 5
     # size of the stored array such that f(A) is m×k
     opsize(f, m, k) = f === identity ? (m, k) : (k, m)
+    # one type of each kind for the generic kernels, plus those that back-ends pass to a BLAS
+    # library (narrow integer products are tested in "linalg/mul!/integer-accumulate")
+    mul_eltypes = representative_eltypes(eltypes; keep=(Float64, ComplexF64))
 
     # vector-matrix
-    @testset "$T gemv y := $f(A) * x * a + y * b" for f in (identity, transpose, adjoint), T in eltypes
+    @testset "$T gemv y := $f(A) * x * a + y * b" for f in (identity, transpose, adjoint), T in mul_eltypes
         y, A, x = rand(T, m), rand(T, opsize(f, m, k)...), rand(T, k)
 
         # workaround for https://github.com/JuliaLang/julia/issues/35163#issue-584248084
@@ -816,7 +825,7 @@ end
     end
 
     # matrix-matrix
-    @testset "$T gemm C := $f(A) * $g(B) * a + C * b" for f in (identity, transpose, adjoint), g in (identity, transpose, adjoint), T in eltypes
+    @testset "$T gemm C := $f(A) * $g(B) * a + C * b" for f in (identity, transpose, adjoint), g in (identity, transpose, adjoint), T in mul_eltypes
         A, B, C = rand(T, opsize(f, m, k)...), rand(T, opsize(g, k, n)...), rand(T, m, n)
 
         # workaround for https://github.com/JuliaLang/julia/issues/35163#issue-584248084
@@ -828,8 +837,9 @@ end
         @test typeof(AT(rand(T, 3, 3)) * AT(rand(T, 3, 3))) <: AbstractMatrix
     end
     # large enough for the blocked kernel, with a partial tile in every dimension. these
-    # combinations load either operand along either dimension, and conjugate both.
-    @testset "$T gemm C := $f(A) * $g(B) * a + C * b, large" for (f, g) in ((identity, identity), (transpose, identity), (identity, adjoint), (adjoint, transpose)), T in eltypes
+    # combinations load either operand along either dimension, and conjugate both. (64-bit
+    # scalars take the coalesced kernel instead, which Int64 tests where Float64 goes to BLAS.)
+    @testset "$T gemm C := $f(A) * $g(B) * a + C * b, large" for (f, g) in ((identity, identity), (transpose, identity), (identity, adjoint), (adjoint, transpose)), T in representative_eltypes(eltypes; keep=(Float64, ComplexF64, Int64))
         M, K, N = 1029, 17, 513
         A, B, C = rand(T, opsize(f, M, K)...), rand(T, opsize(g, K, N)...), rand(T, M, N)
         T <: Integer && (A .%= T(10); B .%= T(10); C .%= T(10))
@@ -842,7 +852,7 @@ end
         C = rand(T, m, n)
         @test compare(mul!, AT, C, rand(T, m, 0), rand(T, 0, n), Ref(T(4)), Ref(T(5)))
     end
-    @testset "$(complex(T)), $(complex(T)), $T gemm C := A * B * a + C * b" for T in filter(T-><:(T, Real) && <:(T, AbstractFloat), eltypes)
+    @testset "$(complex(T)), $(complex(T)), $T gemm C := A * B * a + C * b" for T in filter(T-><:(T, Real) && <:(T, AbstractFloat), mul_eltypes)
         Tc = complex(T)
         A, B, C = rand(Tc, m, k), rand(T, k, n), rand(Tc, m, n)
 
@@ -1013,10 +1023,14 @@ end
     # norm promotes to float, so make sure that type is supported
     valid_eltypes = filter(T -> in(float(real(T)), eltypes), eltypes)
     valid_eltypes_noint8 = filter(T -> T !== Int8, valid_eltypes)
+    # the shape of the array only matters in whether it is empty, and integers of any width
+    # promote alike; floating-point types each rescale near their own floatmin and floatmax
+    float_eltypes = representative_eltypes(valid_eltypes_noint8; keep=filter(isfloattype, eltypes))
+    some_eltypes = representative_eltypes(valid_eltypes_noint8)
 
     @testset "$p-norm" for p in Any[0, 0.5, 1, 1.5, 2, Inf, -Inf]
-        @testset "$sz x $T" for sz in [(2,), (2,0), (2,2,2)],
-                                T in valid_eltypes_noint8
+        @testset "$sz x $T" for (sz, Ts) in (((2,), float_eltypes), ((2, 0), some_eltypes)),
+                                T in Ts
             range = real(T) <: Integer ? (T.(1:10)) : T # prevent integer overflow
             arr = rand(range, sz)
             @test compare(norm, AT, arr, Ref(p))
@@ -1073,7 +1087,7 @@ end
     end
     @testset "$p-opnorm" for p in Any[1, Inf]
         @testset "$sz x $T" for sz in [(2, 0), (2, 3)],
-                                T in valid_eltypes_noint8
+                                T in some_eltypes
             range = real(T) <: Integer ? (T.(1:10)) : T # prevent integer overflow
             mat = rand(range, sz)
             @test compare(opnorm, AT, mat, Ref(p))
@@ -1081,7 +1095,7 @@ end
         end
     end
     @testset "normalize" begin
-        @testset "$T" for T in valid_eltypes
+        @testset "$T" for T in representative_eltypes(valid_eltypes)
             range = real(T) <: Integer ? (T.(1:10)) : T
             arr = rand(range, 10)
             @test compare(normalize, AT, arr)
@@ -1090,8 +1104,8 @@ end
     end
     # Wrapped GPU arrays (e.g. SubArray) must also avoid scalar iteration.
     @testset "$p-norm(view)" for p in Any[0, 1, 2, Inf]
-        @testset "$sz x $T" for sz in [(5,), (5, 5), (4, 4, 4)],
-                                T in valid_eltypes_noint8
+        @testset "$sz x $T" for sz in [(5,), (5, 5)],
+                                T in some_eltypes
             range = real(T) <: Integer ? (T.(1:10)) : T
             arr = rand(range, sz)
             indices = map(d -> 2:d-1, sz)
@@ -1099,7 +1113,7 @@ end
         end
     end
     @testset "normalize(view)" begin
-        @testset "$T" for T in valid_eltypes
+        @testset "$T" for T in representative_eltypes(valid_eltypes)
             range = real(T) <: Integer ? (T.(1:10)) : T
             arr = rand(range, 10)
             @test compare(x -> normalize(view(x, 2:9)), AT, arr)

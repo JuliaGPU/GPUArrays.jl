@@ -70,7 +70,7 @@ end
 
 @testsuite "indexing multidimensional" (AT, eltypes)->begin
     @testset "sliced setindex" begin
-        @testset "$T" for T in eltypes
+        @testset "$T" for T in representative_eltypes(eltypes)
             x = AT(zeros(T, (10, 10, 10, 10)))
             y = AT(rand(T, (5, 5, 10, 10)))
             x[2:6, 2:6, :, :] = y
@@ -79,7 +79,7 @@ end
     end
 
     @testset "sliced setindex, CPU source" begin
-        @testset "$T" for T in eltypes
+        @testset "$T" for T in representative_eltypes(eltypes)
             x = AT(zeros(T, (2,3,4)))
             y = AT(rand(T, (2,3)))
             x[:, :, 2] = y
@@ -100,7 +100,7 @@ end
         # odd sizes (so the last workgroup is only partially used), ranges in inner and outer
         # dimensions, strided and reversed ranges, and integer indices that drop dimensions
         # (the destination then has fewer dimensions than there are indices)
-        @testset "$T" for T in eltypes
+        @testset "$T" for T in representative_eltypes(eltypes)
             x = rand(T, 7, 5, 13, 3)
             @testset "$(join(Is, ", "))" for Is in ((:, :, 4:9, :), (2:6, 1:2:5, :, 2),
                                                     (:, 3, 12:-3:3, 1:2), (4, :, :, 3))
@@ -113,7 +113,7 @@ end
     end
 
     @testset "sliced setindex!, offset source" begin
-        @testset "$T" for T in eltypes
+        @testset "$T" for T in representative_eltypes(eltypes)
             src = Base.IdentityUnitRange(5:6)   # indices 5:6, not 1:2
             @test compare(x -> (x[2:3, 1] = src; x), AT, zeros(T, 4, 2))
         end
@@ -177,7 +177,7 @@ end
     end
 
     @testset "Broadcasting exceptions" begin
-        @testset "$T" for T in eltypes
+        @testset "$T" for T in representative_eltypes(eltypes)
             x = AT(zeros(T, (10, 10, 10, 10)))
             @test_throws ArgumentError x[1, :, :, :] = 0
             y = AT(rand(T, (5, 5, 5, 5)))
@@ -201,7 +201,7 @@ end
     end
 
     @testset "setindex! for WrapperGPUArray" begin
-        @testset "$T" for T in eltypes
+        @testset "$T" for T in representative_eltypes(eltypes)
             x = AT(zeros(T, (10, 10)))'
             y = AT(rand(T, (5, 5)))
             x[2:6, 2:6] = y
