@@ -261,7 +261,12 @@ for (fname, op, idfun) in ((:sum, :(Base.add_sum), zero), (:prod, :(Base.mul_pro
     end
 end
 
-LinearAlgebra.ishermitian(A::AbstractGPUMatrix) = mapreduce(==, &, A, adjoint(A))
+# `mapreduce` over arrays of different shapes compares them elementwise in linear order,
+# so non-square matrices have to be rejected first
+LinearAlgebra.ishermitian(A::AbstractGPUMatrix) =
+    axes(A, 1) == axes(A, 2) && mapreduce(==, &, A, adjoint(A))
+LinearAlgebra.issymmetric(A::AbstractGPUMatrix) =
+    axes(A, 1) == axes(A, 2) && mapreduce(==, &, A, transpose(A))
 
 
 # comparisons

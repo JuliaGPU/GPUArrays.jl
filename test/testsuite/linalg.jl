@@ -96,8 +96,15 @@
                 a = convert(Matrix{eltya}, eltya <: Complex ? complex.(areal, aimg) : areal)
                 asym = transpose(a) + a        # symmetric indefinite
                 aherm = a' + a                 # Hermitian indefinite
-                @test issymmetric(asym)
-                @test ishermitian(aherm)
+                @test issymmetric(AT(asym))
+                @test ishermitian(AT(aherm))
+                @test !issymmetric(AT(a))
+                @test !ishermitian(AT(a))
+
+                # non-square matrices are neither, even when all entries are equal
+                z = AT(zeros(eltya, 2, 3))
+                @test !issymmetric(z)
+                @test !ishermitian(z)
             end
         end
     end
