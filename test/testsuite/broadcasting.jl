@@ -1,5 +1,12 @@
 @testsuite "broadcasting" (AT, eltypes)->begin
     broadcasting(AT, eltypes)
+end
+
+@testsuite "broadcasting/map" (AT, eltypes)->begin
+    map_tests(AT, eltypes)
+end
+
+@testsuite "broadcasting/misc" (AT, eltypes)->begin
     vec3(AT, eltypes)
     unknown_wrapper(AT, eltypes)
     composed_function(AT, eltypes)
@@ -155,7 +162,15 @@ function broadcasting(AT, eltypes)
                 @test compare((x, y) -> x .+ y, AT, rand(ET, 10, 1), rand(ET, 10, 3))
             end
         end
+    end
 
+    @testset "stackoverflow in copy(::Broadcast)" begin
+        copy(Base.broadcasted(identity, AT(Int[])))
+    end
+end
+
+function map_tests(AT, eltypes)
+    for ET in eltypes
         @testset "map! $ET" begin
             @test compare(AT, rand(ET, 2,2), rand(ET, 2,2)) do x,y
                 map!(+, x, y)
@@ -231,10 +246,6 @@ function broadcasting(AT, eltypes)
                 map(+, x, y)
             end
         end
-    end
-
-    @testset "stackoverflow in copy(::Broadcast)" begin
-        copy(Base.broadcasted(identity, AT(Int[])))
     end
 end
 

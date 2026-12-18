@@ -101,7 +101,9 @@
             end
         end
     end
+end
 
+@testsuite "linalg/triangular" (AT, eltypes)->begin
     @testset "triangular" begin
         @testset "copytri!" begin
             @testset for eltya in (Float32, Float64, ComplexF32, ComplexF64), uplo in ('U', 'L'), conjugate in (true, false), diag in (true, false)
@@ -407,7 +409,9 @@
             end
         end
     end
+end
 
+@testsuite "linalg/core/vectors and scaling" (AT, eltypes)->begin
     @testset "diagm" begin
         @testset "$elty" for elty in (Float32, ComplexF32)
             m = 128
@@ -761,7 +765,7 @@ end
     end
 end
 
-@testsuite "linalg/mul!/gemm" (AT, eltypes)->begin
+@testsuite "linalg/mul!/gemv" (AT, eltypes)->begin
     # rectangular shapes that are not multiples of the tile size, so that every dimension
     # has a partial tile and the inner dimension spans more than one tile
     m, k, n = 33, 17, 5
@@ -814,6 +818,11 @@ end
         GPUArrays.generic_matmatmul!(dy, tA, 'N', AT(A), AT(x), LinearAlgebra.MulAddMul(T(2), T(3)))
         @test collect(dy) ≈ 2 * W(A, uplo) * x + 3 * y
     end
+end
+
+@testsuite "linalg/mul!/gemm" (AT, eltypes)->begin
+    m, k, n = 33, 17, 5
+    opsize(f, m, k) = f === identity ? (m, k) : (k, m)
 
     # matrix-matrix
     @testset "$T gemm C := $f(A) * $g(B) * a + C * b" for f in (identity, transpose, adjoint), g in (identity, transpose, adjoint), T in eltypes
@@ -1009,14 +1018,13 @@ Base.:(*)(x::Number, y::Duo) = Duo(x * y.a, x * y.b)
     end
 end
 
-@testsuite "linalg/norm" (AT, eltypes)->begin
-    # norm promotes to float, so make sure that type is supported
-    valid_eltypes = filter(T -> in(float(real(T)), eltypes), eltypes)
-    valid_eltypes_noint8 = filter(T -> T !== Int8, valid_eltypes)
+# norm promotes to float, so make sure that type is supported
+norm_eltypes(eltypes) = filter(T -> in(float(real(T)), eltypes), eltypes)
+norm_eltypes_noint8(eltypes) = filter(T -> T !== Int8, norm_eltypes(eltypes))
 
+function pnorm_tests(AT, Ts)
     @testset "$p-norm" for p in Any[0, 0.5, 1, 1.5, 2, Inf, -Inf]
-        @testset "$sz x $T" for sz in [(2,), (2,0), (2,2,2)],
-                                T in valid_eltypes_noint8
+        @testset "$sz x $T" for sz in [(2,), (2,0), (2,2,2)], T in Ts
             range = real(T) <: Integer ? (T.(1:10)) : T # prevent integer overflow
             arr = rand(range, sz)
             @test compare(norm, AT, arr, Ref(p))
@@ -1041,6 +1049,15 @@ end
             end
         end
     end
+end
+
+@testsuite "linalg/norm" (AT, eltypes)->begin
+    pnorm_tests(AT, filter(!iscomplextype, norm_eltypes_noint8(eltypes)))
+end
+
+@testsuite "linalg/norm/complex" (AT, eltypes)->begin
+    valid_eltypes = norm_eltypes(eltypes)
+    pnorm_tests(AT, filter(iscomplextype, norm_eltypes_noint8(eltypes)))
     @testset "subnormal components x $T" for T in filter(T -> T <: Complex{<:AbstractFloat}, valid_eltypes)
         # the magnitude of such an element keeps few bits unless it is scaled up first.
         # Call the generic norm directly, since back-ends may dispatch `norm` to a library.
@@ -1071,6 +1088,12 @@ end
             @test compare(norm, AT, fill(T(z), 2), Ref(1e10))
         end
     end
+end
+
+@testsuite "linalg/norm/opnorm normalize" (AT, eltypes)->begin
+    valid_eltypes = norm_eltypes(eltypes)
+    valid_eltypes_noint8 = norm_eltypes_noint8(eltypes)
+
     @testset "$p-opnorm" for p in Any[1, Inf]
         @testset "$sz x $T" for sz in [(2, 0), (2, 3)],
                                 T in valid_eltypes_noint8
@@ -1088,23 +1111,33 @@ end
             @test compare(normalize, AT, arr, Ref(1))
         end
     end
-    # Wrapped GPU arrays (e.g. SubArray) must also avoid scalar iteration.
+end
+
+# Wrapped GPU arrays (e.g. SubArray) must also avoid scalar iteration.
+function view_norm_tests(AT, Ts)
     @testset "$p-norm(view)" for p in Any[0, 1, 2, Inf]
-        @testset "$sz x $T" for sz in [(5,), (5, 5), (4, 4, 4)],
-                                T in valid_eltypes_noint8
+        @testset "$sz x $T" for sz in [(5,), (5, 5), (4, 4, 4)], T in Ts
             range = real(T) <: Integer ? (T.(1:10)) : T
             arr = rand(range, sz)
             indices = map(d -> 2:d-1, sz)
             @test compare(x -> norm(view(x, indices...), p), AT, arr)
         end
     end
+end
+
+@testsuite "linalg/norm/views" (AT, eltypes)->begin
+    view_norm_tests(AT, filter(!iscomplextype, norm_eltypes_noint8(eltypes)))
     @testset "normalize(view)" begin
-        @testset "$T" for T in valid_eltypes
+        @testset "$T" for T in norm_eltypes(eltypes)
             range = real(T) <: Integer ? (T.(1:10)) : T
             arr = rand(range, 10)
             @test compare(x -> normalize(view(x, 2:9)), AT, arr)
         end
     end
+end
+
+@testsuite "linalg/norm/views/complex" (AT, eltypes)->begin
+    view_norm_tests(AT, filter(iscomplextype, norm_eltypes_noint8(eltypes)))
 end
 
 @testsuite "linalg/NaN_false" (AT, eltypes)->begin
