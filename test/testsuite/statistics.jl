@@ -1,6 +1,6 @@
 using Statistics
 
-@testsuite "statistics" (AT, eltypes)->begin
+@testsuite "statistics/moments" (AT, eltypes)->begin
     for ET in eltypes
         if !(ET in [Float16, Float32, Float64])
             continue
@@ -110,7 +110,9 @@ using Statistics
             @test all(isone, Array(mean(AT(ones(Float32, 640, 64)); dims = 1)))
         end
     end
+end
 
+@testsuite "statistics/cov cor" (AT, eltypes)->begin
     @testset "cov and cor of integers" begin
         if Int64 in eltypes && Float64 in eltypes
             x, y = rand(1:9, 50), rand(1:9, 50)
@@ -170,7 +172,9 @@ using Statistics
             @test compare_exact((x, y) -> typeof(cor(x, y)), AT, rand(range, s), rand(range, s))
         end
     end
+end
 
+@testsuite "statistics/median" (AT, eltypes)->begin
     @testset "median" begin
         for ET in (Int16, Int64, Float16, Float32, Float64)
             ET in eltypes || continue
@@ -231,7 +235,9 @@ using Statistics
             @test compare_exact(A -> median(A; dims = 1), AT, fill(missing, 0, 2))
         end
     end
+end
 
+@testsuite "statistics/quantile" (AT, eltypes)->begin
     @testset "quantile" begin
         for ET in (Int64, Float16, Float32, Float64)
             ET in eltypes || continue
