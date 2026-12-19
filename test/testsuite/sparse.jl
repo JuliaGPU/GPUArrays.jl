@@ -152,6 +152,7 @@ function matrix_construction(AT, eltypes)
         x = sprand_nozeros(ET, m, n, 0.2)
         d_x = AT(x)
         @test collect(d_x) == collect(x)
+        @test sparse(d_x) === d_x
         @test similar(d_x) isa AT{ET}
         @test similar(d_x, Float32) isa AT{Float32}
         @test similar(d_x, Float32, n, m) isa AT{Float32}
@@ -491,6 +492,8 @@ function transpose_matrix(AT, eltypes)
             # the result has to stay on the device, in the format of the input
             @test copy(transpose(d_x))     isa AT
             @test copy(adjoint(d_x))       isa AT
+            @test sparse(transpose(d_x))   isa AT
+            @test sparse(adjoint(d_x))     isa AT
             @test permutedims(d_x, (2, 1)) isa AT
 
             @test_throws ArgumentError permutedims(d_x, (2, 2))

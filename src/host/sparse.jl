@@ -112,6 +112,12 @@ end
 Base.copy(A::Transpose{<:Any, <:AbstractGPUSparseMatrix}) = _sptranspose(parent(A))
 Base.copy(A::Adjoint{<:Any, <:AbstractGPUSparseMatrix}) = _spadjoint(parent(A))
 
+# Without these, `sparse` falls back to SparseArrays' generic `sparse`/`convert` path,
+# and infinite-recurses on a Transpose/Adjoint wrapper.
+SparseArrays.sparse(A::AbstractGPUSparseMatrix) = A
+SparseArrays.sparse(A::Transpose{<:Any, <:AbstractGPUSparseMatrix}) = _sptranspose(parent(A))
+SparseArrays.sparse(A::Adjoint{<:Any, <:AbstractGPUSparseMatrix}) = _spadjoint(parent(A))
+
 function Base.permutedims(A::AbstractGPUSparseMatrix, (a, b))
     (a, b) == (2, 1) && return _sptranspose(A)
     (a, b) == (1, 2) && return copy(A)
