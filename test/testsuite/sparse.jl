@@ -494,7 +494,6 @@ function transpose_matrix(AT, eltypes)
             @test copy(adjoint(d_x))       isa AT
             @test sparse(transpose(d_x))   isa AT
             @test sparse(adjoint(d_x))     isa AT
-
             @test permutedims(d_x, (2, 1)) isa AT
 
             @test_throws ArgumentError permutedims(d_x, (2, 2))
