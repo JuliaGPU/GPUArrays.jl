@@ -111,6 +111,10 @@ end
 # which reads the parent one element at a time and so hits scalar indexing.
 Base.copy(A::Transpose{<:Any, <:AbstractGPUSparseMatrix}) = _sptranspose(parent(A))
 Base.copy(A::Adjoint{<:Any, <:AbstractGPUSparseMatrix}) = _spadjoint(parent(A))
+
+# Without these, `sparse` falls back to SparseArrays' generic `sparse`/`convert` path,
+# and infinite-recurses on a Transpose/Adjoint wrapper.
+SparseArrays.sparse(A::AbstractGPUSparseMatrix) = A
 SparseArrays.sparse(A::Transpose{<:Any, <:AbstractGPUSparseMatrix}) = _sptranspose(parent(A))
 SparseArrays.sparse(A::Adjoint{<:Any, <:AbstractGPUSparseMatrix}) = _spadjoint(parent(A))
 
