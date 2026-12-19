@@ -111,6 +111,8 @@ end
 # which reads the parent one element at a time and so hits scalar indexing.
 Base.copy(A::Transpose{<:Any, <:AbstractGPUSparseMatrix}) = _sptranspose(parent(A))
 Base.copy(A::Adjoint{<:Any, <:AbstractGPUSparseMatrix}) = _spadjoint(parent(A))
+SparseArrays.sparse(A::Transpose{<:Any, <:AbstractGPUSparseMatrix}) = _sptranspose(parent(A))
+SparseArrays.sparse(A::Adjoint{<:Any, <:AbstractGPUSparseMatrix}) = _spadjoint(parent(A))
 
 function Base.permutedims(A::AbstractGPUSparseMatrix, (a, b))
     (a, b) == (2, 1) && return _sptranspose(A)
