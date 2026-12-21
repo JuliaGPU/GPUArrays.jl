@@ -1372,7 +1372,10 @@ end
         # (e.g. Float32, not ComplexF32). Match that type, also for empty matrices.
         H(S) = Hermitian(AT(S))
         @test typeof(dot(H(S), H(R))) == typeof(dot(Hermitian(S), Hermitian(R)))
-        @test dot(H(S[1:0, 1:0]), H(R[1:0, 1:0])) === zero(typeof(dot(Hermitian(S), Hermitian(R))))
+        # Julia 1.11's own dot of empty Symmetric or Hermitian matrices throws a BoundsError
+        # (fixed by JuliaLang/LinearAlgebra.jl#1494 in 1.12), so only check our implementation.
+        AT <: AbstractGPUArray &&
+            @test dot(H(S[1:0, 1:0]), H(R[1:0, 1:0])) === zero(typeof(dot(Hermitian(S), Hermitian(R))))
 
         d, e = rand(T, 4), rand(T, 4)
         @test_throws DimensionMismatch dot(Diagonal(AT(d)), AT(rand(T, 16, 1)))
