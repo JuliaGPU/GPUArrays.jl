@@ -259,20 +259,32 @@ Base.copyto!(A::Array{T,N}, B::UpperTriangular{T, <:AbstractGPUArray{T,N}}) wher
 Base.copyto!(A::Array{T,N}, B::LowerTriangular{T, <:AbstractGPUArray{T,N}}) where {T,N} = copyto!(A, LowerTriangular(Array(parent(B))))
 
 # GPU/GPU: B -> A
-for (W, tri!, unit) in ((:UpperTriangular, :triu!, false), (:LowerTriangular, :tril!, false),
-                        (:UnitUpperTriangular, :triu!, true), (:UnitLowerTriangular, :tril!, true))
-    @eval function Base.copyto!(A::AbstractGPUMatrix{T}, B::$W{T,<:Union{AnyStridedGPUMatrix{T},AdjOrTrans{T,<:AnyStridedGPUMatrix{T}}}}) where {T}
-        if axes(A) == axes(B)
-            A .= parent(B)
-            LinearAlgebra.$tri!(A)
-            $unit && fill!(view(A, diagind(A)), oneunit(T))
-        elseif $unit
-            invoke(copyto!, Tuple{AbstractArray,AbstractArray}, A, B)
-        else
-            LinearAlgebra.$tri!(copyto!(A, parent(B)))
-        end
-        return A
+for W in (:UpperTriangular, :LowerTriangular, :UnitUpperTriangular, :UnitLowerTriangular)
+    @eval function Base.copyto!(A::AnyStridedGPUMatrix, B::$W{<:Any,<:Union{AnyStridedGPUMatrix,AdjOrTrans{<:Any,<:AnyStridedGPUMatrix}}})
+        axes(A) == axes(B) || return copyto_reshaped!(A, B)
+        return structured_copyto!(A, $W(Base.unalias(A, parent(B))))
     end
+end
+
+# Copy a wrapper of the same axes through its own `getindex`, so that the kernel never reads the
+# entries it hides: they may be uninitialized, or not convertible to the destination's element
+# type. Callers unalias the parent, as LinearAlgebra only forwards `dataids` since Julia 1.12.
+function structured_copyto!(A, B)
+    isempty(A) && return A
+    structured_copy_kernel!(get_backend(A))(A, B; ndrange = size(A))
+    return A
+end
+@kernel function structured_copy_kernel!(A, B)
+    I = @index(Global, Cartesian)
+    @inbounds A[I] = B[I]
+end
+
+# Between differently shaped arrays, `copyto!` copies the source in linear order, which the
+# structure of a wrapper doesn't map onto. Materialize it first (this also unaliases).
+function copyto_reshaped!(A, B)
+    isempty(B) && return A
+    checkbounds(A, length(B))
+    return copyto!(A, 1, copyto!(similar(A, axes(B)), B), 1, length(B))
 end
 for T in (UpperTriangular, LowerTriangular, UnitUpperTriangular, UnitLowerTriangular)
     @eval Base.copyto!(A::$T{T, <:AbstractGPUArray{T,N}}, B::$T{T, <:AbstractGPUArray{T,N}}) where {T,N} = $T(copyto!(parent(A), parent(B)))
@@ -1370,6 +1382,15 @@ function Base.similar(A::Hermitian{<:Any,<:AbstractGPUArray}, ::Type{T}) where T
     B = similar(parent(A), T)
     fill!(view(B, diagind(B)), 0)
     return Hermitian(B, ifelse(A.uplo == 'U', :U, :L))
+end
+
+# LinearAlgebra's method for strided destinations (Julia 1.12+) is ambiguous with GPUArrays'
+# copy between GPU arrays, and writes the diagonal element by element
+for W in (:Symmetric, :Hermitian)
+    @eval function Base.copyto!(A::AnyStridedGPUMatrix, B::$W{<:Any,<:AnyStridedGPUMatrix})
+        axes(A) == axes(B) || return copyto_reshaped!(A, B)
+        return structured_copyto!(A, $W(Base.unalias(A, parent(B)), LinearAlgebra.sym_uplo(B.uplo)))
+    end
 end
 
 ## rotate
