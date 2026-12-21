@@ -168,6 +168,14 @@ end
                 @test all(TR(Array(parent(gpu_c))) .== TR(Array(parent(gpu_a))))
                 @test gpu_c isa TR
             end
+
+            # like Base, into a destination of another shape, in linear order
+            @testset "differently-shaped destination, $TR" for TR in (UpperTriangular, LowerTriangular, UnitUpperTriangular, UnitLowerTriangular)
+                @test compare((x, y) -> copyto!(x, TR(y)), AT, rand(Float32, 1, 9), rand(Float32, 3, 3))
+                @test compare((x, y) -> copyto!(x, TR(y)), AT, rand(Float32, 4, 3), rand(Float32, 3, 3))
+                @test compare((x, y) -> copyto!(x, TR(y)), AT, rand(Float32, 1, 3), rand(Float32, 0, 0))
+                @test_throws BoundsError copyto!(AT(rand(Float32, 2, 2)), TR(AT(rand(Float32, 3, 3))))
+            end
         end
 
         @testset "istril" begin

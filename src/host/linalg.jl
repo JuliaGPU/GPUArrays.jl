@@ -262,17 +262,20 @@ Base.copyto!(A::Array{T,N}, B::LowerTriangular{T, <:AbstractGPUArray{T,N}}) wher
 for (W, tri!, unit) in ((:UpperTriangular, :triu!, false), (:LowerTriangular, :tril!, false),
                         (:UnitUpperTriangular, :triu!, true), (:UnitLowerTriangular, :tril!, true))
     @eval function Base.copyto!(A::AbstractGPUMatrix{T}, B::$W{T,<:Union{AnyStridedGPUMatrix{T},AdjOrTrans{T,<:AnyStridedGPUMatrix{T}}}}) where {T}
-        if axes(A) == axes(B)
-            A .= parent(B)
-            LinearAlgebra.$tri!(A)
-            $unit && fill!(view(A, diagind(A)), oneunit(T))
-        elseif $unit
-            invoke(copyto!, Tuple{AbstractArray,AbstractArray}, A, B)
-        else
-            LinearAlgebra.$tri!(copyto!(A, parent(B)))
-        end
+        axes(A) == axes(B) || return copyto_reshaped!(A, B)
+        A .= parent(B)
+        LinearAlgebra.$tri!(A)
+        $unit && fill!(view(A, diagind(A)), oneunit(T))
         return A
     end
+end
+
+# Between differently shaped arrays, `copyto!` copies the source in linear order, which the
+# structure of a wrapper doesn't map onto. Materialize it first (this also unaliases).
+function copyto_reshaped!(A, B)
+    isempty(B) && return A
+    checkbounds(A, length(B))
+    return copyto!(A, 1, copyto!(similar(A, axes(B)), B), 1, length(B))
 end
 for T in (UpperTriangular, LowerTriangular, UnitUpperTriangular, UnitLowerTriangular)
     @eval Base.copyto!(A::$T{T, <:AbstractGPUArray{T,N}}, B::$T{T, <:AbstractGPUArray{T,N}}) where {T,N} = $T(copyto!(parent(A), parent(B)))
