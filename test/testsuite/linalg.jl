@@ -176,6 +176,32 @@ end
                 @test compare((x, y) -> copyto!(x, TR(y)), AT, rand(Float32, 1, 3), rand(Float32, 0, 0))
                 @test_throws BoundsError copyto!(AT(rand(Float32, 2, 2)), TR(AT(rand(Float32, 3, 3))))
             end
+
+            @testset "$TR{$S} into $T, $f" for TR in (UpperTriangular, LowerTriangular, UnitUpperTriangular, UnitLowerTriangular),
+                                               (S, T) in ((Float32, Float32), (Float32, Float64), (Float32, ComplexF32), (ComplexF32, ComplexF64)),
+                                               f in (identity, transpose, adjoint)
+                (S in eltypes && T in eltypes) || continue
+                @test compare((x, y) -> copyto!(x, TR(f(y))), AT, zeros(T, 4, 4), rand(S, 4, 4))
+                @test compare((x, y) -> copyto!(x, TR(f(y))), AT, zeros(T, 2, 9), rand(S, 4, 4))
+                @test compare((x, y) -> copyto!(view(x, 2:5, 1:2:7), TR(f(y))), AT, zeros(T, 6, 7), rand(S, 4, 4))
+            end
+
+            @testset "$TR, entries it hides" for TR in (UpperTriangular, LowerTriangular, UnitUpperTriangular, UnitLowerTriangular)
+                Int32 in eltypes || continue
+                # the stored entries outside the wrapper's structure don't convert to Int32
+                upper = TR <: Union{UpperTriangular, UnitUpperTriangular}
+                unit = TR <: Union{UnitUpperTriangular, UnitLowerTriangular}
+                y = [(upper ? i < j : i > j) || (!unit && i == j) ? Float32(i + j) : 0.5f0 for i in 1:4, j in 1:4]
+                @test compare((x, y) -> copyto!(x, TR(y)), AT, zeros(Int32, 4, 4), y)
+            end
+
+            # (Julia 1.10 and 1.11 don't unalias these copies on the CPU, so compare with a copy)
+            AT <: AbstractGPUArray && @testset "$TR, aliased" for TR in (UpperTriangular, LowerTriangular, UnitUpperTriangular, UnitLowerTriangular),
+                                        f in (identity, x -> view(x, 4:-1:1, :), transpose)
+                x = rand(Float32, 4, 4)
+                y = AT(x)
+                @test Array(copyto!(y, TR(f(y)))) == Matrix(TR(f(x)))
+            end
         end
 
         @testset "istril" begin

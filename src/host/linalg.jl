@@ -259,15 +259,24 @@ Base.copyto!(A::Array{T,N}, B::UpperTriangular{T, <:AbstractGPUArray{T,N}}) wher
 Base.copyto!(A::Array{T,N}, B::LowerTriangular{T, <:AbstractGPUArray{T,N}}) where {T,N} = copyto!(A, LowerTriangular(Array(parent(B))))
 
 # GPU/GPU: B -> A
-for (W, tri!, unit) in ((:UpperTriangular, :triu!, false), (:LowerTriangular, :tril!, false),
-                        (:UnitUpperTriangular, :triu!, true), (:UnitLowerTriangular, :tril!, true))
-    @eval function Base.copyto!(A::AbstractGPUMatrix{T}, B::$W{T,<:Union{AnyStridedGPUMatrix{T},AdjOrTrans{T,<:AnyStridedGPUMatrix{T}}}}) where {T}
+for W in (:UpperTriangular, :LowerTriangular, :UnitUpperTriangular, :UnitLowerTriangular)
+    @eval function Base.copyto!(A::AnyStridedGPUMatrix, B::$W{<:Any,<:Union{AnyStridedGPUMatrix,AdjOrTrans{<:Any,<:AnyStridedGPUMatrix}}})
         axes(A) == axes(B) || return copyto_reshaped!(A, B)
-        A .= parent(B)
-        LinearAlgebra.$tri!(A)
-        $unit && fill!(view(A, diagind(A)), oneunit(T))
-        return A
+        return structured_copyto!(A, $W(Base.unalias(A, parent(B))))
     end
+end
+
+# Copy a wrapper of the same axes through its own `getindex`, so that the kernel never reads the
+# entries it hides: they may be uninitialized, or not convertible to the destination's element
+# type. Callers unalias the parent, as LinearAlgebra only forwards `dataids` since Julia 1.12.
+function structured_copyto!(A, B)
+    isempty(A) && return A
+    structured_copy_kernel!(get_backend(A))(A, B; ndrange = size(A))
+    return A
+end
+@kernel function structured_copy_kernel!(A, B)
+    I = @index(Global, Cartesian)
+    @inbounds A[I] = B[I]
 end
 
 # Between differently shaped arrays, `copyto!` copies the source in linear order, which the
