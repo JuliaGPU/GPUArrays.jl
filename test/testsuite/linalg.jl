@@ -84,6 +84,33 @@
             @test similar(Hermitian(d_A, :L), Float32) isa Hermitian{Float32, <:AT}
         end
 
+        @testset "copyto! from $W{$S}, uplo=$uplo, into $T" for W in (Symmetric, Hermitian), uplo in (:U, :L),
+                                                                (S, T) in ((Float32, Float32), (Float32, Float64), (Float32, ComplexF32),
+                                                                           (ComplexF32, ComplexF32), (ComplexF32, ComplexF64))
+            (S in eltypes && T in eltypes) || continue
+            @test compare((x, y) -> copyto!(x, W(y, uplo)), AT, zeros(T, 4, 4), rand(S, 4, 4))
+            @test compare((x, y) -> copyto!(x, W(view(y, 2:4, 2:4), uplo)), AT, zeros(T, 3, 3), rand(S, 4, 4))
+            @test compare((x, y) -> copyto!(view(x, 2:5, 1:2:7), W(y, uplo)), AT, zeros(T, 6, 7), rand(S, 4, 4))
+            # like Base, into a destination of another shape, in linear order
+            @test compare((x, y) -> copyto!(x, W(y, uplo)), AT, zeros(T, 2, 9), rand(S, 4, 4))
+            @test_throws BoundsError copyto!(AT(zeros(T, 3, 3)), W(AT(rand(S, 4, 4)), uplo))
+            # (Julia 1.10 and 1.11 don't unalias these copies on the CPU, so compare with a copy)
+            if AT <: AbstractGPUArray && S == T
+                @testset "aliased" for f in (identity, x -> view(x, 4:-1:1, :))
+                    x = rand(S, 4, 4)
+                    y = AT(x)
+                    @test Array(copyto!(y, W(f(y), uplo))) == Matrix(W(f(x), uplo))
+                end
+            end
+        end
+
+        @testset "copyto! from $W, uplo=$uplo, entries it hides" for W in (Symmetric, Hermitian), uplo in (:U, :L)
+            Int32 in eltypes || continue
+            # the stored entries outside the wrapper's triangle don't convert to Int32
+            y = [(uplo == :U ? i <= j : i >= j) ? Float32(i + j) : 0.5f0 for i in 1:4, j in 1:4]
+            @test compare((x, y) -> copyto!(x, W(y, uplo)), AT, zeros(Int32, 4, 4), y)
+        end
+
         @testset "issymmetric/ishermitian" begin
             n = 128
             areal = randn(n,n)/2

@@ -1384,6 +1384,15 @@ function Base.similar(A::Hermitian{<:Any,<:AbstractGPUArray}, ::Type{T}) where T
     return Hermitian(B, ifelse(A.uplo == 'U', :U, :L))
 end
 
+# LinearAlgebra's method for strided destinations (Julia 1.12+) is ambiguous with GPUArrays'
+# copy between GPU arrays, and writes the diagonal element by element
+for W in (:Symmetric, :Hermitian)
+    @eval function Base.copyto!(A::AnyStridedGPUMatrix, B::$W{<:Any,<:AnyStridedGPUMatrix})
+        axes(A) == axes(B) || return copyto_reshaped!(A, B)
+        return structured_copyto!(A, $W(Base.unalias(A, parent(B)), LinearAlgebra.sym_uplo(B.uplo)))
+    end
+end
+
 ## rotate
 
 function LinearAlgebra.rotate!(x::AnyStridedGPUArray, y::AnyStridedGPUArray, c::Number, s::Number)
