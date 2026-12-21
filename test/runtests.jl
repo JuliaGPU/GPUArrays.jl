@@ -70,4 +70,27 @@ testsuite["sparse/coo_type"] = quote
     @test_throws MethodError GPUArrays.coo_type(sparse([1], [1], [1.0], 2, 2))
 end
 
+# not part of the testsuite, as other back-ends handle these cases differently
+testsuite["sparse/JLArrays"] = quote
+    using LinearAlgebra
+    @testset "$F" for F in (JLSparseMatrixCSC, JLSparseMatrixCSR)
+        A = sparse(Float32[1 2; Inf 4])
+        dA = F(A)
+        D = Diagonal(Float32[0, 2, 3])
+        @test collect(kron(dA, D)) == kron(A, D)
+        @test collect(kron(D, dA)) == kron(D, A)
+        @test collect(kron(transpose(dA), D)) == kron(transpose(A), D)
+
+        @test iszero(collect(triu(dA, typemax(Int))))
+        @test iszero(collect(tril(dA, typemin(Int))))
+        dU = F(SparseMatrixCSC{Float32, UInt32}(A))
+        @test collect(triu(dU)) == triu(A)
+        @test collect(tril(dU)) == tril(A)
+
+        @test collect(reshape(dA, (4,))) == reshape(collect(A), 4, 1)
+        @test_throws ArgumentError reshape(dA, (2, 1, 2))
+        @test_throws DimensionMismatch reshape(dA, (3, 1))
+    end
+end
+
 runtests(GPUArrays, args; init_code, init_worker_code, testsuite)

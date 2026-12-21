@@ -473,6 +473,48 @@ function linalg(AT, eltypes)
                     @test_throws ArgumentError opnorm(dA, 2)
                 end
             end
+            @testset "triu and tril op = $op" for op in (identity, transpose, adjoint)
+                @test collect(triu(op(dA)))     ≈ triu(op(A))
+                @test collect(triu(op(dA), 1))  ≈ triu(op(A), 1)
+                @test collect(triu(op(dA), -1)) ≈ triu(op(A), -1)
+                @test collect(tril(op(dA)))     ≈ tril(op(A))
+                @test collect(tril(op(dA), 1))  ≈ tril(op(A), 1)
+                @test collect(tril(op(dA), -1)) ≈ tril(op(A), -1)
+                @test triu(op(dA), 1) isa AT
+                @test tril(op(dA), 1) isa AT
+            end
+            @testset "kron opa = $opa, opb = $opb" for opa in (identity, transpose, adjoint), opb in (identity, transpose, adjoint)
+                # there are no methods mixing a transposed and an adjoint operand
+                if !(opa == transpose && opb == adjoint) && !(opa == adjoint && opb == transpose)
+                    @test collect(kron(opa(dA), opb(dB)))  ≈ kron(opa(A), opb(B))
+                    @test collect(kron(opa(dZA), opb(dB))) ≈ kron(opa(ZA), opb(B))
+                end
+            end
+            @testset "kron with I opa = $opa" for opa in (identity, transpose, adjoint)
+                @test collect(kron(opa(dA), C))  ≈ kron(opa(A), C)
+                @test collect(kron(C, opa(dA)))  ≈ kron(C, opa(A))
+                @test collect(kron(opa(dZA), C)) ≈ kron(opa(ZA), C)
+                @test collect(kron(C, opa(dZA))) ≈ kron(C, opa(ZA))
+            end
+            @testset "reshape" begin
+                @test collect(reshape(dA, (div(m, 2), 2m))) ≈ reshape(A, (div(m, 2), 2m))
+            end
+            @testset "droptol!" begin
+                A2 = copy(A)
+                dA2 = AT(A2)
+                droptol!(A2, 0.5)
+                @test droptol!(dA2, 0.5) === dA2
+                @test collect(dA2) ≈ A2
+                @test nnz(dA2) == nnz(A2)
+            end
+            @testset "findnz" begin
+                # entries are ordered by column, but within a column in any order
+                I_A, J_A, V_A = findnz(A)
+                dI, dJ, dV = map(collect, findnz(dA))
+                @test length(dI) == length(dJ) == length(dV) == nnz(A)
+                @test issorted(dJ)
+                @test sort(collect(zip(dJ, dI, dV))) == sort(collect(zip(J_A, I_A, V_A)))
+            end
         end
     end
 end
