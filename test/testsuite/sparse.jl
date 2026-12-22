@@ -140,6 +140,14 @@ function matrix(AT, eltypes)
             @test nnz(d_x)    == length(nonzeros(d_x))
             @test !issymmetric(d_x)
             @test !ishermitian(d_x)
+            if AT <: Union{GPUArrays.AbstractGPUSparseMatrixCSC, GPUArrays.AbstractGPUSparseMatrixCSR}
+                y = sprand_nozeros(ET, m, m, 0.2)
+                for z in (y, y + transpose(y), y + adjoint(y), spzeros(ET, m, m))
+                    d_z = AT(z)
+                    @test issymmetric(d_z) == issymmetric(z)
+                    @test ishermitian(d_z) == ishermitian(z)
+                end
+            end
         end
     end
 end
