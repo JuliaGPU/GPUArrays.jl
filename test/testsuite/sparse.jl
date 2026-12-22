@@ -1,5 +1,8 @@
 @testsuite "sparse" (AT, eltypes)->begin
     sparse_ATs = sparse_types(AT)
+    # GPUArrays' sparse kernels depend on the element type only through its kind (back-ends'
+    # own tests cover the conversions of their libraries, e.g. CUSPARSE's for ComplexF16)
+    eltypes = representative_eltypes(eltypes)
     @testset "sparse_AT = $sparse_AT" for sparse_AT in sparse_ATs
         if sparse_AT <: AbstractSparseVector
             vector(sparse_AT, eltypes)
