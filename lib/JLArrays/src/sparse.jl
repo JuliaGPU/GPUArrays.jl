@@ -94,12 +94,100 @@ function Base.getindex(A::JLSparseMatrixCSR{Tv, Ti}, i0::Integer, i1::Integer) w
     nonzeros(A)[c1]
 end
 
+# COO matrices only exist to back the structural operations GPUArrays implements by
+# converting CSC and CSR matrices to coordinate form (`triu`, `kron`, `reshape`, ...).
+mutable struct JLSparseMatrixCOO{Tv, Ti} <: GPUArrays.AbstractGPUSparseMatrixCOO{Tv, Ti}
+    rowInd::JLArray{Ti, 1}
+    colInd::JLArray{Ti, 1}
+    nzVal::JLArray{Tv, 1}
+    dims::NTuple{2,Int}
+    nnz::Ti
+
+    function JLSparseMatrixCOO{Tv, Ti}(rowInd::JLArray{<:Integer, 1}, colInd::JLArray{<:Integer, 1},
+                                       nzVal::JLArray{Tv, 1}, dims::NTuple{2,<:Integer}) where {Tv, Ti <: Integer}
+        new{Tv, Ti}(rowInd, colInd, nzVal, dims, length(nzVal))
+    end
+end
+function JLSparseMatrixCOO(rowInd::JLArray{Ti, 1}, colInd::JLArray{Ti, 1}, nzVal::JLArray{Tv, 1}, dims::NTuple{2,<:Integer}) where {Tv, Ti <: Integer}
+    return JLSparseMatrixCOO{Tv, Ti}(rowInd, colInd, nzVal, dims)
+end
+Base.length(x::JLSparseMatrixCOO) = prod(x.dims)
+Base.size(x::JLSparseMatrixCOO) = x.dims
+
+JLSparseMatrixCOO(A::JLSparseMatrixCOO) = A
+function JLSparseMatrixCOO(xs::SparseMatrixCSC{Tv, Ti}) where {Tv, Ti}
+    I, J, V = findnz(xs)
+    return JLSparseMatrixCOO(JLVector{Ti}(I), JLVector{Ti}(J), JLVector{Tv}(V), size(xs))
+end
+JLSparseMatrixCOO(A::Union{JLSparseMatrixCSC, JLSparseMatrixCSR}) = JLSparseMatrixCOO(SparseMatrixCSC(A))
+JLSparseMatrixCOO(A::Union{Transpose{<:Any, <:Union{JLSparseMatrixCSC, JLSparseMatrixCSR}},
+                           Adjoint{<:Any, <:Union{JLSparseMatrixCSC, JLSparseMatrixCSR}}}) =
+    JLSparseMatrixCOO(copy(A))
+
+# entries may come in any order, and duplicates are summed
+SparseArrays.SparseMatrixCSC(x::JLSparseMatrixCOO) =
+    sparse(Array(x.rowInd), Array(x.colInd), Array(x.nzVal), size(x)...)
+JLSparseMatrixCSC(A::JLSparseMatrixCOO) = JLSparseMatrixCSC(SparseMatrixCSC(A))
+JLSparseMatrixCSR(A::JLSparseMatrixCOO) = JLSparseMatrixCSR(SparseMatrixCSC(A))
+JLSparseMatrixCSC{Tv, Ti}(A::JLSparseMatrixCOO) where {Tv, Ti} =
+    JLSparseMatrixCSC(SparseMatrixCSC{Tv, Ti}(SparseMatrixCSC(A)))
+JLSparseMatrixCSR{Tv, Ti}(A::JLSparseMatrixCOO) where {Tv, Ti} =
+    JLSparseMatrixCSR(SparseMatrixCSC{Tv, Ti}(SparseMatrixCSC(A)))
+JLArray(x::JLSparseMatrixCOO) = JLArray(collect(SparseMatrixCSC(x)))
+
+const JLSparseMatrix = Union{JLSparseMatrixCSC, JLSparseMatrixCSR, JLSparseMatrixCOO}
+GPUArrays.coo_type(::Type{<:Union{JLSparseMatrix, Transpose{<:Any, <:JLSparseMatrix},
+                                  Adjoint{<:Any, <:JLSparseMatrix}}}) = JLSparseMatrixCOO
+
+function _select(A::JLSparseMatrixCOO, mask)
+    JLSparseMatrixCOO(A.rowInd[mask], A.colInd[mask], A.nzVal[mask], size(A))
+end
+# compare the diagonal index with `k`, computed in `Int` so that neither large offsets nor
+# unsigned index types wrap around
+LinearAlgebra.triu(A::JLSparseMatrixCOO, k::Integer=0) = _select(A, Int.(A.colInd) .- Int.(A.rowInd) .>= k)
+LinearAlgebra.tril(A::JLSparseMatrixCOO, k::Integer=0) = _select(A, Int.(A.colInd) .- Int.(A.rowInd) .<= k)
+
+function SparseArrays.droptol!(A::JLSparseMatrixCOO, tol::Real)
+    B = _select(A, abs.(A.nzVal) .> tol)
+    A.rowInd, A.colInd, A.nzVal, A.nnz = B.rowInd, B.colInd, B.nzVal, B.nnz
+    return A
+end
+
+function Base.reshape(A::JLSparseMatrixCOO{Tv, Ti}, dims::Dims) where {Tv, Ti}
+    1 <= length(dims) <= 2 || throw(ArgumentError("sparse matrices can only be reshaped to one or two dimensions"))
+    m, n = dims[1], length(dims) == 1 ? 1 : dims[2]
+    m * n == length(A) || throw(DimensionMismatch("new dimensions $dims must be consistent with array size $(length(A))"))
+    linear = size(A, 1) .* (A.colInd .- 1) .+ A.rowInd .- 1
+    JLSparseMatrixCOO{Tv, Ti}(rem.(linear, m) .+ 1, div.(linear, m) .+ 1, copy(A.nzVal), (m, n))
+end
+
+# only nonzero entries are stored, so that e.g. `Inf * 0` doesn't put a NaN in the result
+function _coo(D::Diagonal, ::Type{Ti}) where {Ti}
+    vals = JLVector(D.diag)
+    idx = JLVector{Ti}(1:size(D, 1))
+    _select(JLSparseMatrixCOO(idx, copy(idx), vals, size(D)), .!iszero.(vals))
+end
+LinearAlgebra.kron(A::JLSparseMatrixCOO{<:Any, Ti}, B::Diagonal) where {Ti} = kron(A, _coo(B, Ti))
+LinearAlgebra.kron(A::Diagonal, B::JLSparseMatrixCOO{<:Any, Ti}) where {Ti} = kron(_coo(A, Ti), B)
+
+# entry `(i, j)` of the broadcast grid pairs the `j`-th stored entry of `A` with the `i`-th of `B`
+function LinearAlgebra.kron(A::JLSparseMatrixCOO{<:Any, Ti}, B::JLSparseMatrixCOO{<:Any, Ti}) where {Ti}
+    mA, nA = size(A)
+    mB, nB = size(B)
+    Arow, Acol, Aval = reshape(A.rowInd, 1, :), reshape(A.colInd, 1, :), reshape(A.nzVal, 1, :)
+    rows = vec((Arow .- 1) .* mB .+ B.rowInd)
+    cols = vec((Acol .- 1) .* nB .+ B.colInd)
+    vals = vec(Aval .* B.nzVal)
+    JLSparseMatrixCOO(rows, cols, vals, (mA * mB, nA * nB))
+end
+
 GPUArrays.sparse_array_type(sa::JLSparseMatrixCSC) = JLSparseMatrixCSC
 GPUArrays.sparse_array_type(::Type{<:JLSparseMatrixCSC}) = JLSparseMatrixCSC
 GPUArrays.sparse_array_type(sa::JLSparseMatrixCSR) = JLSparseMatrixCSR
 GPUArrays.sparse_array_type(::Type{<:JLSparseMatrixCSR}) = JLSparseMatrixCSR
 GPUArrays.sparse_array_type(sa::JLSparseVector) = JLSparseVector
 GPUArrays.sparse_array_type(::Type{<:JLSparseVector}) = JLSparseVector
+GPUArrays.sparse_array_type(::Type{<:JLSparseMatrixCOO}) = JLSparseMatrixCOO
 
 GPUArrays.dense_array_type(sa::JLSparseVector) = JLArray
 GPUArrays.dense_array_type(::Type{<:JLSparseVector}) = JLArray
@@ -107,6 +195,7 @@ GPUArrays.dense_array_type(sa::JLSparseMatrixCSC) = JLArray
 GPUArrays.dense_array_type(::Type{<:JLSparseMatrixCSC}) = JLArray
 GPUArrays.dense_array_type(sa::JLSparseMatrixCSR) = JLArray
 GPUArrays.dense_array_type(::Type{<:JLSparseMatrixCSR}) = JLArray
+GPUArrays.dense_array_type(::Type{<:JLSparseMatrixCOO}) = JLArray
 
 GPUArrays.csc_type(::Type{<:JLSparseMatrixCSR}) = JLSparseMatrixCSC
 GPUArrays.csr_type(::Type{<:JLSparseMatrixCSC}) = JLSparseMatrixCSR
