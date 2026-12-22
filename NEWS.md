@@ -5,6 +5,41 @@ newest first, aimed at the authors of back-end packages. For the complete list o
 pull requests, see the [GitHub releases](https://github.com/JuliaGPU/GPUArrays.jl/releases).
 
 
+## v13.0
+
+GPUArrays implements sparse arrays itself. `GPUSparseVector` and `GPUSparseMatrixCSR`, `CSC` and
+`COO` are concrete types, parametrized on the dense vectors that store them and used in kernels
+as they are. All operations but triangular solves have a portable implementation. Every back-end supports
+them without writing any code; see the interface documentation for what it can add.
+
+*Breaking changes for back-ends*:
+
+- `AbstractGPUSparseMatrixCSR`, `CSC` and `COO` are deprecated names of the concrete types and
+  can't be subtyped anymore. Replace a back-end's own structs by aliases such as
+  `const CuSparseMatrixCSR{Tv,Ti} =
+  GPUSparseMatrixCSR{Tv,Ti,<:CuVector{Ti},<:CuVector{Ti},<:CuVector{Tv}}`, where the first vector
+  type is that of the pointers.
+  The structs are immutable, `nnz` is a function instead of a field, and the indices of a sparse
+  vector are in `nzInd`. Indices have to be sorted and unique.
+- `AbstractGPUSparseMatrixBSR` is removed. Block-sparse and other formats subtype
+  `AbstractGPUSparseMatrix` directly.
+- The hooks `dense_array_type`, `dense_vector_type`, `sparse_array_type`, `csc_type`,
+  `csr_type`, `coo_type`, `_sptranspose` and `_spadjoint` are removed, and so are the
+  `GPUSparseDevice*` types.
+- Vendor libraries are called through new hooks, like the `blas_*` ones for dense arrays:
+  `GPUArrays.sparse_mv!`, `sparse_mm!`, `sparse_gemm`, `sparse_sv!` and `sparse_sm!`. Move
+  methods of `mul!`, `*` and `generic_trimatdiv!` for sparse matrices there.
+- State that a vendor library can reuse between operations on a matrix goes in an object that a
+  method of `GPUArrays.sparse_cache` creates, and that `GPUArrays.sparse_cache(A)` returns.
+- `sparse_sv!` and `sparse_sm!` are not called for a matrix without stored entries, so they don't
+  need to handle one.
+- The elements of a sparse array can be blocks, such as an `SMatrix`. Methods of the hooks should
+  name the element types that the vendor library supports. Code that reads the buffers of a CSR
+  matrix as those of a CSC matrix gets `permutedims(A)`, which only equals `transpose(A)` if the
+  elements are numbers.
+
+The testsuite's `sparse_types` is gone as well: the tests run for every array type.
+
 ## v12.5
 
 `det`, `logdet` and `logabsdet` of an `LU` or `Cholesky` whose factors are an `AnyGPUMatrix`,
