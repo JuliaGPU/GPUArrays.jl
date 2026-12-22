@@ -108,9 +108,6 @@ function representative_eltypes(eltypes; keep=())
     return isempty(typs) ? eltypes : typs
 end
 
-# derived sparse container types that are supported by the array type
-sparse_types(::Type{AT}) where {AT} = ()
-
 # some convenience predicates for filtering test eltypes
 isrealtype(T) = T <: Real
 iscomplextype(T) = T <: Complex
