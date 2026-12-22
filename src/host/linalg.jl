@@ -652,6 +652,46 @@ function LinearAlgebra.ldiv!(B::AbstractGPUVecOrMat,
     B
 end
 
+## determinants
+
+# LinearAlgebra's methods for factorizations and triangular matrices walk the diagonal and
+# the pivots element by element. Reduce over them instead, so that `det`, `logdet` and
+# `logabsdet` work with any back-end whose factorizations keep their factors on the device.
+# Products use `mapreduce(f, *, ...)` rather than `prod`, which would widen small integers.
+
+_odd_permutation(ipiv) = isodd(count(ipiv .!= (1:length(ipiv))))
+
+function LinearAlgebra.det(F::LU{T, <:AnyGPUMatrix}) where T
+    LinearAlgebra.checksquare(F)
+    issuccess(F) || return zero(T)
+    s = _odd_permutation(F.ipiv) ? -one(T) : one(T)
+    return mapreduce(identity, *, diag(F.factors); init=one(T)) * s
+end
+
+function LinearAlgebra.logabsdet(F::LU{T, <:AnyGPUMatrix}) where T
+    LinearAlgebra.checksquare(F)
+    issuccess(F) || return log(zero(real(T))), log(one(T))
+    d = diag(F.factors)
+    abs_det = mapreduce(x -> log(abs(x)), +, d; init=zero(real(T)))
+    s = _odd_permutation(F.ipiv) ? -one(real(T)) : one(real(T))
+    return abs_det, s * mapreduce(sign, *, d; init=one(T))
+end
+
+LinearAlgebra.det(C::Cholesky{T, <:AnyGPUMatrix}) where T =
+    mapreduce(x -> real(x)^2, *, diag(C.factors); init=one(real(T)))
+
+function LinearAlgebra.logdet(C::Cholesky{T, <:AnyGPUMatrix}) where T
+    dd = mapreduce(x -> log(real(x)), +, diag(C.factors); init=zero(real(T)))
+    return dd + dd
+end
+
+function LinearAlgebra.logabsdet(A::Union{UpperTriangular{T, <:AnyGPUMatrix},
+                                          LowerTriangular{T, <:AnyGPUMatrix}}) where T
+    d = diag(parent(A))
+    abs_det = mapreduce(x -> log(abs(x)), +, d; init=zero(real(T)))
+    return abs_det, mapreduce(sign, *, d; init=one(T))
+end
+
 ## matrix multiplication
 
 const AnyStridedGPUMatrixOperand{T} = Union{

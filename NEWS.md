@@ -5,6 +5,15 @@ newest first, aimed at the authors of back-end packages. For the complete list o
 pull requests, see the [GitHub releases](https://github.com/JuliaGPU/GPUArrays.jl/releases).
 
 
+## v12.5
+
+`det`, `logdet` and `logabsdet` of an `LU` or `Cholesky` whose factors are an `AnyGPUMatrix`,
+and `logabsdet` of a triangular `AnyGPUMatrix`, reduce over the diagonal on the device instead
+of indexing it element by element. With a back-end's `lu`, this also makes `det`, `logdet` and
+`logabsdet` of a GPU matrix work. Back-ends can delete their own methods for these, such as
+Metal's for `MPSSolveFloat` factorizations. Like LinearAlgebra's, the `Cholesky` methods don't
+check whether the factorization succeeded; Metal's return zero and `-Inf` when it didn't.
+
 ## v12.4
 
 `dot` works for every pair of `AnyGPUArray`s, i.e. GPU arrays and their wrappers (triangular,
