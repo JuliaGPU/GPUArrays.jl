@@ -29,6 +29,9 @@ function blas_scalar(::Type{T}, x::Number) where {T}
     y = first(promote(x, zero(T)))
     y isa T ? y : x
 end
+# (block elements, e.g. of type SMatrix)
+blas_scalar(::Type{T}, x::Number) where {T<:AbstractArray} = blas_scalar(eltype(T), x)
+blas_scalar(::Type{<:AbstractArray}, x::Bool) = x
 blas_scalars(::Type{T}, α, β) where {T} = α isa Union{Bool,T} && β isa Union{Bool,T}
 
 # BLAS 1 routines also take real scalars for complex vectors (e.g. csscal), which avoids the

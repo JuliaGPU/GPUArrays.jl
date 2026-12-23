@@ -9,9 +9,6 @@ const init_worker_code = quote
 
     include("testsuite.jl")
 
-    TestSuite.sparse_types(::Type{<:JLArray}) = (JLSparseVector, JLSparseMatrixCSC, JLSparseMatrixCSR)
-    TestSuite.sparse_types(::Type{<:Array})   = (SparseVector, SparseMatrixCSC)
-
     # JLArray kernels run on POCL, whose SPIR-V back-end lacks 128-bit integers
     TestSuite.supported_eltypes(::Type{<:JLArray}) =
         filter(!=(Int128), TestSuite.supported_eltypes())
@@ -56,40 +53,41 @@ testsuite["JLArray/kernelinterface"] = quote
     Testsuite.testsuite(JLBackend(), JLArray)
 end
 
+# the sparse implementation should not add method ambiguities (the dense code has a few)
+testsuite["sparse/ambiguities"] = quote
+    import GPUArrays
+    sparse_sources = (joinpath("src", "host", "sparse"), joinpath("JLArrays", "src", "sparse.jl"))
+    ambiguities = filter(Test.detect_ambiguities(GPUArrays, JLArrays; recursive=true)) do (a, b)
+        # (other tests on this worker can have loaded StaticArrays)
+        any(m -> any(src -> occursin(src, string(m.file)), sparse_sources), (a, b)) &&
+            !any(m -> nameof(m.module) === :StaticArrays, (a, b))
+    end
+    @test isempty(ambiguities)
+end
+
+# products keep the order of their operands (the other back-ends test without StaticArrays)
+testsuite["sparse/noncommutative"] = quote
+    using LinearAlgebra, StaticArrays
+    a, b = SMatrix{2,2}(Float32[1 1; 0 1]), SMatrix{2,2}(Float32[1 0; 1 1])
+    dense(x) = jl(fill(x, 1, 1))
+    for S in (JLSparseMatrixCSR, JLSparseMatrixCSC)
+        sp(x) = S(jl([1, 2]), jl([1]), jl([x]), (1, 1))
+        @test only(Array(mul!(dense(zero(a)), sp(a), dense(b)))) == a * b
+        @test only(Array(mul!(dense(zero(a)), dense(a), sp(b)))) == a * b
+        @test only(Array(mul!(jl([zero(a)]), sp(a), jl([b])))) == a * b
+    end
+end
+
+testsuite["sparse/blocks"] = :(include($(joinpath(@__DIR__, "sparse_blocks.jl"))))
+
+# (in a file, because the types it defines need the global scope)
+testsuite["sparse/vendor hooks"] = :(include($(joinpath(@__DIR__, "sparse_hooks.jl"))))
+
 # captured variables that get boxed (`Core.Box`) lose their type
 if isdefined(Test, :detect_closure_boxes)
     testsuite["closure boxes"] = quote
         import GPUArrays
         @test Test.detect_closure_boxes(GPUArrays, GPUArrays.GPUArraysCore, JLArrays) == []
-    end
-end
-
-# a type without a COO counterpart must hit a MethodError, not recurse (#780)
-testsuite["sparse/coo_type"] = quote
-    import GPUArrays
-    @test_throws MethodError GPUArrays.coo_type(sparse([1], [1], [1.0], 2, 2))
-end
-
-# not part of the testsuite, as other back-ends handle these cases differently
-testsuite["sparse/JLArrays"] = quote
-    using LinearAlgebra
-    @testset "$F" for F in (JLSparseMatrixCSC, JLSparseMatrixCSR)
-        A = sparse(Float32[1 2; Inf 4])
-        dA = F(A)
-        D = Diagonal(Float32[0, 2, 3])
-        @test collect(kron(dA, D)) == kron(A, D)
-        @test collect(kron(D, dA)) == kron(D, A)
-        @test collect(kron(transpose(dA), D)) == kron(transpose(A), D)
-
-        @test iszero(collect(triu(dA, typemax(Int))))
-        @test iszero(collect(tril(dA, typemin(Int))))
-        dU = F(SparseMatrixCSC{Float32, UInt32}(A))
-        @test collect(triu(dU)) == triu(A)
-        @test collect(tril(dU)) == tril(A)
-
-        @test collect(reshape(dA, (4,))) == reshape(collect(A), 4, 1)
-        @test_throws ArgumentError reshape(dA, (2, 1, 2))
-        @test_throws DimensionMismatch reshape(dA, (3, 1))
     end
 end
 
