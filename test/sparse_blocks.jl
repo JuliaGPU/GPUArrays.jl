@@ -99,12 +99,15 @@ matmul(A, B) = [sum(A[i, l] * B[l, j] for l in axes(A, 2)) for i in axes(A, 1), 
     m == n || continue
     @testset "square matrices" begin
         Q = sprand_blocks((4, 4), m, m)
+        # `Q` can be empty, so add a block that is neither symmetric nor Hermitian
+        Q[1, 1] = SMatrix{2,2,ComplexF32}(1+im, 3im, 2, 4)
         A = S(Q)
         for (M, symmetric, hermitian) in ((Q + copy(transpose(Q)), true, false),
                                           (Q + copy(Q'), false, true),
                                           (Q + permutedims(Q, (2, 1)), false, false))
-            @test issymmetric(S(M)) == issymmetric(M) == symmetric
-            @test ishermitian(S(M)) == ishermitian(M) == hermitian
+            # (on Julia 1.11, SparseArrays doesn't transpose the blocks in these checks)
+            @test issymmetric(S(M)) == symmetric
+            @test ishermitian(S(M)) == hermitian
         end
         x = blocks((4,), m, 2)
         for W in (UpperTriangular, UnitLowerTriangular), op in (transpose, adjoint)
