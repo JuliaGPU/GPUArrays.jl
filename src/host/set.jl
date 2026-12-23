@@ -41,7 +41,7 @@ function scatter_mask(p::AbstractVector, heads::AbstractVector{Bool})
     return mask
 end
 
-function Base.unique(f, A::AnyGPUArray)
+function Base.unique(f::F, A::AnyGPUArray) where {F}
     v = vec(A)
     length(v) <= 1 && return copy(v)
     p, s = sorted_keys(f === identity ? v : map(f, v))
