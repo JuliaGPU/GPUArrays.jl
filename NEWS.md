@@ -5,6 +5,14 @@ newest first, aimed at the authors of back-end packages. For the complete list o
 pull requests, see the [GitHub releases](https://github.com/JuliaGPU/GPUArrays.jl/releases).
 
 
+## v13.0.1
+
+- COO matrices constructed from unsorted coordinates give correct results again when they are
+  converted to another format, broadcast out of place, multiplied with a sparse matrix, or sliced into a vector.
+  These operations now sort the entries if needed, and combine repeated ones. Products with dense
+  arrays and scalar indexing still require sorted entries.
+
+
 ## v13.0
 
 GPUArrays implements sparse arrays itself. `GPUSparseVector` and `GPUSparseMatrixCSR`, `CSC` and

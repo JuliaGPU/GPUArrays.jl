@@ -132,8 +132,14 @@ fit the index type, and whether the number of stored entries fits the type of th
 of the indices for the formats without any). Like SparseArrays, the
 formats are *canonical*: the indices within a row (CSR), column (CSC) or vector are sorted
 and unique, and COO entries are sorted by row and then column without duplicates.
-Explicitly stored zeros are allowed. Every operation relies on these invariants and
-preserves them; `GPUArrays.check_structure(A)` verifies them on the device.
+Explicitly stored zeros are allowed. Operations rely on these invariants and preserve them;
+`GPUArrays.check_structure(A)` verifies them on the device.
+
+Use `sparse(I, J, V, m, n)` to assemble a matrix from coordinates in any order. As existing code
+constructs COO matrices from such coordinates directly, some operations sort the entries if
+needed, and combine repeated ones: conversions to another format, out-of-place broadcasts,
+sparse × sparse products and slices that return a vector. Other operations, such as products
+with dense arrays, give wrong results.
 
 The structs are immutable, and the same struct is used inside kernels: `adapt` converts
 each buffer, so a kernel that receives a `GPUSparseMatrixCSR` can read `A.rowPtr`,

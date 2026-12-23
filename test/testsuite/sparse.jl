@@ -980,6 +980,25 @@ function sparse_dense_conversions(AT, eltypes)
                 end
             end
 
+            # COO matrices are constructed without a check, so other operations sort the entries
+            # of unsorted ones, and combine repeated ones
+            I, J, V = findnz(A)
+            I, J, V = [reverse(I); I[1]], [reverse(J); J[1]], [reverse(V); V[1]]
+            R = sparse(I, J, V, size(A)...)
+            C = GPUSparseMatrixCOO(AT(I), AT(J), AT(V), size(A))
+            for S in (GPUSparseMatrixCSR, GPUSparseMatrixCSC)
+                B = S(C)
+                check_structure(B)
+                @test same_sparse(B, R)
+            end
+            @test SparseMatrixCSC(C) == R
+            @test Array(C .+ C) == Array(R .+ R)
+            @test Array(C[I[1], :]) == Array(R[I[1], :])
+            @test Array(C[:, J[1]]) == Array(R[:, J[1]])
+            E = gpu_sparse(AT, GPUSparseMatrixCSC, SparseMatrixCSC{ET,Int32}(one(ET) * LinearAlgebra.I, 7, 7))
+            @test Array(C * E) == Array(R)
+            @test Array(mul!(similar(E, ET, size(R)), C, E)) == Array(R)
+
             # dense to sparse drops the zeros, like `sparse`
             D = Array(A)
             dD = AT(D)

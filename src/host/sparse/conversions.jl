@@ -12,17 +12,8 @@ SparseArrays.SparseMatrixCSC(A::GPUSparseMatrixCSC) =
 # the CSR buffers are those of the transpose in CSC
 SparseArrays.SparseMatrixCSC(A::GPUSparseMatrixCSR) =
     permutedims(SparseMatrixCSC(reverse(size(A))..., host_indices(A)..., Array(A.nzVal)), (2, 1))
-function SparseArrays.SparseMatrixCSC(A::GPUSparseMatrixCOO)
-    rowInd = Array(A.rowInd)
-    rowPtr = zeros(eltype(rowInd), size(A, 1) + 1)
-    rowPtr[1] = 1
-    for i in rowInd
-        rowPtr[i + 1] += one(eltype(rowPtr))
-    end
-    cumsum!(rowPtr, rowPtr)
-    permutedims(SparseMatrixCSC(reverse(size(A))..., rowPtr, Array(A.colInd), Array(A.nzVal)),
-                (2, 1))
-end
+SparseArrays.SparseMatrixCSC(A::GPUSparseMatrixCOO) =
+    sparse(Array(A.rowInd), Array(A.colInd), Array(A.nzVal), size(A)...)
 SparseArrays.SparseMatrixCSC(x::GPUSparseVector) = SparseMatrixCSC(SparseVector(x))
 SparseArrays.SparseMatrixCSC{Tv}(A::GPUSparseArray) where {Tv} =
     SparseMatrixCSC{Tv}(SparseMatrixCSC(A))
@@ -211,8 +202,10 @@ function generic_expand(A::GPUSparseMatrixCSR)
     GPUSparseMatrixCOO(expand_ptr(A.rowPtr, nnz(A), indtype(A)), copy(A.colVal), copy(A.nzVal),
                        size(A))
 end
-generic_compress(A::GPUSparseMatrixCOO) =
+function generic_compress(A::GPUSparseMatrixCOO)
+    is_canonical(A) || return assemble_coordinates(GPUSparseMatrixCSR, A)
     GPUSparseMatrixCSR(compress(A.rowInd, size(A, 1)), copy(A.colInd), copy(A.nzVal), size(A))
+end
 GPUSparseMatrixCOO(A::GPUSparseMatrixCSR) = generic_expand(A)
 GPUSparseMatrixCSR(A::GPUSparseMatrixCOO) = generic_compress(A)
 
@@ -223,9 +216,26 @@ function GPUSparseMatrixCOO(A::GPUSparseMatrixCSC)
     GPUSparseMatrixCOO(expand_ptr(B.rowPtr, nnz(B), indtype(B)), B.colVal, B.nzVal, size(A))
 end
 function GPUSparseMatrixCSC(A::GPUSparseMatrixCOO)
+    is_canonical(A) || return assemble_coordinates(GPUSparseMatrixCSC, A)
     B = GPUSparseMatrixCSR(compress(A.rowInd, size(A, 1)), A.colInd, A.nzVal, size(A))
     generic_regroup(B)
 end
+
+# COO matrices have to be sorted, but nothing checks that when they are constructed from
+# coordinates. Back-ends used to accept any order in conversions, so sort the entries if needed.
+function is_canonical(A::GPUSparseMatrixCOO)
+    n = nnz(A)
+    n < 2 && return true
+    I, J = A.rowInd, A.colInd
+    return mapreduce((i, i′, j, j′) -> i < i′ || (i == i′ && j < j′), &,
+                     view(I, 1:n-1), view(I, 2:n), view(J, 1:n-1), view(J, 2:n); init=true)
+end
+assemble_coordinates(::Type{S}, A::GPUSparseMatrixCOO) where {S} =
+    assemble_matrix(A.rowInd, A.colInd, A.nzVal, size(A)..., default_combine(eltype(A)), S,
+                    indtype(A))
+canonicalize(A::GPUSparseMatrix) = A
+canonicalize(A::GPUSparseMatrixCOO) =
+    is_canonical(A) ? A : assemble_coordinates(GPUSparseMatrixCOO, A)
 
 # The CSR buffers of `A` are the CSC buffers of `permutedims(A)`, and vice versa. (This is not
 # `transpose(A)`, which also transposes elements that are blocks.) This borrowed view shares the

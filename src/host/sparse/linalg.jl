@@ -443,7 +443,7 @@ function sparse_product(A::GPUSparseMatrix, B::GPUSparseMatrix)
                             (size(A, 1), size(B, 2)),
                             promote_type(pointer_type(A), pointer_type(B)))
     end
-    return sparse_gemm(A, B)
+    return sparse_gemm(canonicalize(A), canonicalize(B))
 end
 
 # With a sparse destination, `C` gets the union of the structures of both terms, where a term
