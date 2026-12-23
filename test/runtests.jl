@@ -80,6 +80,8 @@ end
 
 testsuite["sparse/blocks"] = :(include($(joinpath(@__DIR__, "sparse_blocks.jl"))))
 
+testsuite["map! specialization"] = :(include($(joinpath(@__DIR__, "map_specialization.jl"))))
+
 # (in a file, because the types it defines need the global scope)
 testsuite["sparse/vendor hooks"] = :(include($(joinpath(@__DIR__, "sparse_hooks.jl"))))
 
