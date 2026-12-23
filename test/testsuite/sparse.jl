@@ -1030,6 +1030,33 @@ function sparse_dense_conversions(AT, eltypes)
                 end
             end
 
+            # wrapped dense arrays
+            for f in (transpose, adjoint, X -> view(X, :, 1:2:7), X -> PermutedDimsArray(X, (2, 1)))
+                for S in sparse_matrix_formats
+                    B = S(f(dD))
+                    @test B isa S{ET}
+                    check_structure(B)
+                    @test same_sparse(B, sparse(Array(f(D))))
+                end
+                @test sparse(f(dD); fmt=:csr) isa GPUSparseMatrixCSR{ET}
+                @test same_sparse(sparse(f(dD); fmt=:csr), sparse(Array(f(D))))
+            end
+            for f in (transpose, adjoint)
+                @test same_sparse(sparse(f(view(dD, 1:3, 2:5))), sparse(Array(f(D[1:3, 2:5]))))
+            end
+            for f in (transpose, adjoint), v in (dD[:, 2], view(dD, :, 2))
+                @test same_sparse(sparse(f(v)), sparse(Array(f(D[:, 2]))))
+            end
+            @test GPUSparseMatrixCSR{ET,Int32}(transpose(dD)) isa GPUSparseMatrixCSR{ET,Int32}
+            for f in (Symmetric, UpperTriangular, UnitLowerTriangular)
+                @test same_sparse(sparse(f(AT(D[1:7, :]))), sparse(Array(f(D[1:7, :]))))
+            end
+            d = ET[1, 0, 2]
+            @test same_sparse(sparse(Diagonal(AT(d)); fmt=:coo), sparse(Diagonal(d)))
+            for f in (GPUSparseVector, sparse, sparsevec)
+                @test same_sparse(f(view(dD, 2, :)), sparse(D[2, :]))
+            end
+
             x = Vector(sprand_nozeros(ET, 30, 0.3))
             dx = sparse(AT(x))
             @test dx isa GPUSparseVector{ET,default_indtype(AT, ET)}
@@ -1716,6 +1743,16 @@ function sparse_semantics(AT, eltypes)
                 @test SparseMatrixCSC(wrap(A)) == sparse(wrap(host))
                 @test Array(wrap(A)) == Array(wrap(host))
                 @test wrap{ComplexF32}(A) isa wrap{ComplexF32,<:S{ComplexF32}}
+            end
+            for wrap in (Symmetric, X -> Hermitian(X, :L), UpperTriangular, UnitLowerTriangular),
+                D in sparse_matrix_formats
+
+                B = D(wrap(A))
+                @test B isa D{eltype(host)}
+                check_structure(B)
+                @test Array(B) == Array(wrap(host))
+                @test nonzeros(B) !== nonzeros(A)
+                @test D{ComplexF32,Int32}(wrap(A)) isa D{ComplexF32,Int32}
             end
             for wrap in (transpose, adjoint, Symmetric, Hermitian)
                 C = 2 .* wrap(A)

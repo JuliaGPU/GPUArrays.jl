@@ -11,6 +11,8 @@ pull requests, see the [GitHub releases](https://github.com/JuliaGPU/GPUArrays.j
   converted to another format, broadcast out of place, multiplied with a sparse matrix, or sliced into a vector.
   These operations now sort the entries if needed, and combine repeated ones. Products with dense
   arrays and scalar indexing still require sorted entries.
+- Sparse arrays can be constructed from wrapped GPU arrays, such as a transpose or a view, and from
+  `Symmetric`, `Hermitian` and triangular sparse matrices.
 
 
 ## v13.0

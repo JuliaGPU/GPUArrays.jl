@@ -341,10 +341,33 @@ Base.copyto!(dst::Vector, src::GPUSparseVector) = copyto!(dst, Array(src))
     end
 end
 
+# Dense inputs with one or two dimensions. (Adapt's aliases consider the transpose of a vector, or a
+# diagonal matrix, to be a vector, and miss the transpose of a matrix with rectangular blocks.)
+const GPUDenseTransposed = Union{Transpose{<:Any,<:Union{AnyGPUVector,AnyGPUMatrix}},
+                                 Adjoint{<:Any,<:Union{AnyGPUVector,AnyGPUMatrix}}}
+const GPUDenseMatrix = Union{AnyGPUMatrix,GPUDenseTransposed}
+const GPUDenseVector = Union{AbstractGPUVector,
+                             Adapt.WrappedSubArray{<:Any,1,<:AbstractGPUArray},
+                             Adapt.WrappedReshapedArray{<:Any,1,<:AbstractGPUArray},
+                             Adapt.WrappedReinterpretArray{<:Any,1,<:AbstractGPUArray}}
+
+# (`similar(A)` can have the same wrapper)
+unwrap_dense(A) = copyto!(similar(A, eltype(A), size(A)), A)
+unwrap_dense(A::AbstractGPUArray) = A
+# (`copyto!` from the transpose of another wrapper would use scalar indexing)
+unwrap_dense(A::Transpose) = transpose.(permutedims(unwrap_dense(parent(A))))
+unwrap_dense(A::Adjoint) = adjoint.(permutedims(unwrap_dense(parent(A))))
+
 # The nonzeros of a dense matrix, in column-major (`major = :col`) or row-major order:
 # the sorted major and minor index of every entry, and its value. `findall` visits the
 # elements in column-major order, so row-major order comes from a dense transpose.
-function dense_entries(A::AbstractGPUMatrix, ::Type{Tv}, ::Type{Ti}, major::Symbol) where {Tv,Ti}
+function dense_entries(A::GPUDenseMatrix, ::Type{Tv}, ::Type{Ti}, major::Symbol) where {Tv,Ti}
+    if !(A isa AbstractGPUMatrix)
+        B = unwrap_dense(A)
+        entries = dense_entries(B, Tv, Ti, major)
+        free_buffer!(B)
+        return entries
+    end
     check_sparse_dims(Ti, size(A))
     B = major === :col ? A : permutedims(A)
     lin = findall(!iszero, vec(B))
@@ -359,19 +382,19 @@ function dense_entries(A::AbstractGPUMatrix, ::Type{Tv}, ::Type{Ti}, major::Symb
     return major_ind, minor_ind, eltype(vals) == Tv ? vals : convert_buffer(Tv, vals)
 end
 
-function GPUSparseMatrixCSC{Tv,Ti}(A::AbstractGPUMatrix) where {Tv,Ti}
+function GPUSparseMatrixCSC{Tv,Ti}(A::GPUDenseMatrix) where {Tv,Ti}
     cols, rows, vals = dense_entries(A, Tv, Ti, :col)
     GPUSparseMatrixCSC(compress(cols, size(A, 2)), rows, vals, size(A))
 end
-function GPUSparseMatrixCSR{Tv,Ti}(A::AbstractGPUMatrix) where {Tv,Ti}
+function GPUSparseMatrixCSR{Tv,Ti}(A::GPUDenseMatrix) where {Tv,Ti}
     rows, cols, vals = dense_entries(A, Tv, Ti, :row)
     GPUSparseMatrixCSR(compress(rows, size(A, 1)), cols, vals, size(A))
 end
-function GPUSparseMatrixCOO{Tv,Ti}(A::AbstractGPUMatrix) where {Tv,Ti}
+function GPUSparseMatrixCOO{Tv,Ti}(A::GPUDenseMatrix) where {Tv,Ti}
     rows, cols, vals = dense_entries(A, Tv, Ti, :row)
     GPUSparseMatrixCOO(rows, cols, vals, size(A))
 end
-function GPUSparseVector{Tv,Ti}(x::AbstractGPUVector) where {Tv,Ti}
+function GPUSparseVector{Tv,Ti}(x::GPUDenseVector) where {Tv,Ti}
     check_sparse_dims(Ti, size(x))
     lin = findall(!iszero, x)
     check_sparse_nnz(Ti, length(lin))
@@ -382,8 +405,8 @@ end
 
 # like SparseArrays, the index type defaults to `Int`, unless the back-end prefers another
 dense_indtype(A) = sparse_indtype(A, Int, max(size(A)..., length(A) + 1))
-for (S, D) in ((:GPUSparseMatrixCSR, :AbstractGPUMatrix), (:GPUSparseMatrixCSC, :AbstractGPUMatrix),
-               (:GPUSparseMatrixCOO, :AbstractGPUMatrix), (:GPUSparseVector, :AbstractGPUVector))
+for (S, D) in ((:GPUSparseMatrixCSR, :GPUDenseMatrix), (:GPUSparseMatrixCSC, :GPUDenseMatrix),
+               (:GPUSparseMatrixCOO, :GPUDenseMatrix), (:GPUSparseVector, :GPUDenseVector))
     @eval begin
         $S(A::$D) = $S{eltype(A)}(A)
         $S{Tv}(A::$D) where {Tv} = $S{Tv,dense_indtype(A)}(A)
@@ -398,15 +421,15 @@ sparse_format(fmt::Symbol) =
     throw(ArgumentError("unknown sparse format :$fmt, expected :csc, :csr or :coo"))
 
 """
-    sparse(A::AbstractGPUMatrix; fmt=:csc)
+    sparse(A::AnyGPUMatrix; fmt=:csc)
     sparse(x::AbstractGPUVector)
 
-The nonzero entries of a dense GPU array as a sparse array on the same device, in CSC
-format (like SparseArrays) or the format selected by `fmt` (`:csc`, `:csr` or `:coo`).
+The nonzero entries of a dense GPU array, or a wrapper of one, as a sparse array on the same device,
+in CSC format (like SparseArrays) or the format selected by `fmt` (`:csc`, `:csr` or `:coo`).
 """
-SparseArrays.sparse(A::AbstractGPUMatrix; fmt::Symbol=:csc) = sparse_format(fmt)(A)
-SparseArrays.sparse(x::AbstractGPUVector) = GPUSparseVector(x)
-SparseArrays.sparsevec(x::AbstractGPUVector) = GPUSparseVector(x)
+SparseArrays.sparse(A::GPUDenseMatrix; fmt::Symbol=:csc) = sparse_format(fmt)(A)
+SparseArrays.sparse(x::GPUDenseVector) = GPUSparseVector(x)
+SparseArrays.sparsevec(x::GPUDenseVector) = GPUSparseVector(x)
 
 # a diagonal matrix, like `SparseMatrixCSC(::Diagonal)`
 for S in (:GPUSparseMatrixCSR, :GPUSparseMatrixCSC, :GPUSparseMatrixCOO)
@@ -416,6 +439,9 @@ for S in (:GPUSparseMatrixCSR, :GPUSparseMatrixCSC, :GPUSparseMatrixCOO)
         $S{Tv,Ti}(D::Diagonal{<:Any,<:AnyGPUVector}) where {Tv,Ti} = with_eltypes($S(D), Tv, Ti)
     end
 end
+# (SparseArrays' `sparse` also drops the zeros)
+SparseArrays.sparse(D::Diagonal{<:Any,<:AnyGPUVector}; fmt::Symbol=:csc) =
+    dropzeros!(sparse_format(fmt)(D))
 
 
 ## transposes
