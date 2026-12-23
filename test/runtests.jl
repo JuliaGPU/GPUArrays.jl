@@ -70,6 +70,60 @@ testsuite["sparse/coo_type"] = quote
     @test_throws MethodError GPUArrays.coo_type(sparse([1], [1], [1.0], 2, 2))
 end
 
+testsuite["storage finalizers"] = quote
+    using GPUArrays: GPUArrays, DataRef, unsafe_free!
+
+    freed = []
+    ref = DataRef(obj -> push!(freed, obj), 1)
+    ref2 = copy(ref)
+    unsafe_free!(ref)
+    @test isempty(freed)
+    unsafe_free!(ref2)
+    @test freed == [1]
+    unsafe_free!(DataRef(2))    # without a finalizer
+
+    # different finalizers for the same type of storage: functions, closures and callables
+    empty!(freed)
+    refs = [DataRef(obj -> push!(freed, :a), Ref(1)), DataRef(obj -> push!(freed, :b), Ref(1)),
+            DataRef(Returns(nothing), Ref(1)), DataRef(Base.Fix1(push!, freed), Ref(1))]
+    @test isconcretetype(eltype(refs))
+    foreach(unsafe_free!, refs)
+    @test freed[1:2] == [:a, :b] && freed[3][] == 1 && length(freed) == 3
+
+    @test_throws "oops" unsafe_free!(DataRef(_ -> error("oops"), 1))
+
+    # storage from a package image isn't freed, as the pointer to its finalizer is stale
+    mktempdir() do dir
+        pkg = joinpath(dir, "ImageStorage")
+        mkpath(joinpath(pkg, "src"))
+        write(joinpath(pkg, "Project.toml"), """
+            name = "ImageStorage"
+            uuid = "7c9d2a57-3f0e-4b52-9d0b-6f1d0c1f3a11"
+            [deps]
+            GPUArrays = "0c68f7d7-f131-5f86-a1c3-88cf8149b2d7"
+            """)
+        write(joinpath(pkg, "src", "ImageStorage.jl"), """
+            module ImageStorage
+            using GPUArrays: DataRef
+            const freed = Int[]
+            free(obj) = push!(freed, obj[])
+            const ref = DataRef(free, Ref(1))
+            end
+            """)
+        script = """
+            push!(LOAD_PATH, $(repr(dir)))
+            using ImageStorage: ref, free, freed
+            using GPUArrays: DataRef, unsafe_free!
+            unsafe_free!(ref)
+            unsafe_free!(DataRef(free, Ref(2)))
+            freed == [2] || error("freed \$freed")
+            """
+        depot = join([dir; DEPOT_PATH], Sys.iswindows() ? ';' : ':')
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) -e $script`
+        @test success(pipeline(addenv(cmd, "JULIA_DEPOT_PATH" => depot); stderr))
+    end
+end
+
 # not part of the testsuite, as other back-ends handle these cases differently
 testsuite["sparse/JLArrays"] = quote
     using LinearAlgebra

@@ -25,7 +25,24 @@ mutable struct RefCounted{D}
   finalizer
   count::Threads.Atomic{Int}
   cached::Bool
+  # `finalizer` compiled for `obj`, so that calling it isn't dynamic, which can't be trimmed.
+  # null without a finalizer, or when loaded from a package image, whose storage isn't ours
+  # to free. (not `const`, or images would keep the stale pointer)
+  finalizer_ptr::Ptr{Cvoid}
 end
+
+function RefCounted(finalizer, obj::D) where {D}
+    ptr = finalizer === nothing ? C_NULL : finalizer_pointer(finalizer, obj)
+    return RefCounted{D}(obj, finalizer, Threads.Atomic{Int}(1), false, ptr)
+end
+
+struct FinalizerCall{F,D} end
+function (::FinalizerCall{F,D})(finalizer::F, obj::D) where {F,D}
+    finalizer(obj)
+    return
+end
+@generated finalizer_pointer(::F, ::D) where {F,D} =
+    :(@cfunction($(FinalizerCall{F,D}()), Cvoid, (Ref{$F}, Ref{$D})))
 
 function retain(rc::RefCounted)
     if rc.count[] == 0
@@ -35,13 +52,13 @@ function retain(rc::RefCounted)
     return
 end
 
-function release(rc::RefCounted, args...)
+function release(rc::RefCounted)
     if rc.count[] == 0
         throw(ArgumentError("Attempt to release freed data."))
     end
     refcount = Threads.atomic_add!(rc.count, -1)
-    if refcount == 1 && rc.finalizer !== nothing
-        rc.finalizer(rc.obj, args...)
+    if refcount == 1 && rc.finalizer_ptr != C_NULL
+        @ccall $(rc.finalizer_ptr)(rc.finalizer::Any, rc.obj::Any)::Cvoid
     end
     return
 end
@@ -65,8 +82,7 @@ mutable struct DataRef{D}
 end
 
 function DataRef(finalizer, ref::D) where {D}
-    rc = RefCounted{D}(ref, finalizer, Threads.Atomic{Int}(1), false)
-    DataRef{D}(rc, false, false)
+    DataRef{D}(RefCounted(finalizer, ref), false, false)
 end
 DataRef(ref; kwargs...) = DataRef(nothing, ref; kwargs...)
 
