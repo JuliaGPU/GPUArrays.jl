@@ -116,7 +116,7 @@ end
 # the i-th element in memory order; linear indices need not start at 1
 @inline nth_element(x, i) = @inbounds x[firstindex(x) + i - 1]
 
-function Base.map!(f, dest::AnyGPUArray, x::AbstractArray, xs::AbstractArray...)
+function Base.map!(f::F, dest::AnyGPUArray, x::AbstractArray, xs::AbstractArray...) where {F}
     # like Base, pair up elements in memory order regardless of the containers' shapes,
     # stopping at the shortest one (destination included)
     common_length = minimum(length, (dest, x, xs...))
