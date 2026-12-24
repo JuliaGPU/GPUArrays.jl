@@ -980,6 +980,25 @@ function sparse_dense_conversions(AT, eltypes)
                 end
             end
 
+            # COO matrices are constructed without a check, so other operations sort the entries
+            # of unsorted ones, and combine repeated ones
+            I, J, V = findnz(A)
+            I, J, V = [reverse(I); I[1]], [reverse(J); J[1]], [reverse(V); V[1]]
+            R = sparse(I, J, V, size(A)...)
+            C = GPUSparseMatrixCOO(AT(I), AT(J), AT(V), size(A))
+            for S in (GPUSparseMatrixCSR, GPUSparseMatrixCSC)
+                B = S(C)
+                check_structure(B)
+                @test same_sparse(B, R)
+            end
+            @test SparseMatrixCSC(C) == R
+            @test Array(C .+ C) == Array(R .+ R)
+            @test Array(C[I[1], :]) == Array(R[I[1], :])
+            @test Array(C[:, J[1]]) == Array(R[:, J[1]])
+            E = gpu_sparse(AT, GPUSparseMatrixCSC, SparseMatrixCSC{ET,Int32}(one(ET) * LinearAlgebra.I, 7, 7))
+            @test Array(C * E) == Array(R)
+            @test Array(mul!(similar(E, ET, size(R)), C, E)) == Array(R)
+
             # dense to sparse drops the zeros, like `sparse`
             D = Array(A)
             dD = AT(D)
@@ -1009,6 +1028,33 @@ function sparse_dense_conversions(AT, eltypes)
                 for S in sparse_matrix_formats
                     @test same_sparse(S(AT(Z)), sparse(Z))
                 end
+            end
+
+            # wrapped dense arrays
+            for f in (transpose, adjoint, X -> view(X, :, 1:2:7), X -> PermutedDimsArray(X, (2, 1)))
+                for S in sparse_matrix_formats
+                    B = S(f(dD))
+                    @test B isa S{ET}
+                    check_structure(B)
+                    @test same_sparse(B, sparse(Array(f(D))))
+                end
+                @test sparse(f(dD); fmt=:csr) isa GPUSparseMatrixCSR{ET}
+                @test same_sparse(sparse(f(dD); fmt=:csr), sparse(Array(f(D))))
+            end
+            for f in (transpose, adjoint)
+                @test same_sparse(sparse(f(view(dD, 1:3, 2:5))), sparse(Array(f(D[1:3, 2:5]))))
+            end
+            for f in (transpose, adjoint), v in (dD[:, 2], view(dD, :, 2))
+                @test same_sparse(sparse(f(v)), sparse(Array(f(D[:, 2]))))
+            end
+            @test GPUSparseMatrixCSR{ET,Int32}(transpose(dD)) isa GPUSparseMatrixCSR{ET,Int32}
+            for f in (Symmetric, UpperTriangular, UnitLowerTriangular)
+                @test same_sparse(sparse(f(AT(D[1:7, :]))), sparse(Array(f(D[1:7, :]))))
+            end
+            d = ET[1, 0, 2]
+            @test same_sparse(sparse(Diagonal(AT(d)); fmt=:coo), sparse(Diagonal(d)))
+            for f in (GPUSparseVector, sparse, sparsevec)
+                @test same_sparse(f(view(dD, 2, :)), sparse(D[2, :]))
             end
 
             x = Vector(sprand_nozeros(ET, 30, 0.3))
@@ -1697,6 +1743,16 @@ function sparse_semantics(AT, eltypes)
                 @test SparseMatrixCSC(wrap(A)) == sparse(wrap(host))
                 @test Array(wrap(A)) == Array(wrap(host))
                 @test wrap{ComplexF32}(A) isa wrap{ComplexF32,<:S{ComplexF32}}
+            end
+            for wrap in (Symmetric, X -> Hermitian(X, :L), UpperTriangular, UnitLowerTriangular),
+                D in sparse_matrix_formats
+
+                B = D(wrap(A))
+                @test B isa D{eltype(host)}
+                check_structure(B)
+                @test Array(B) == Array(wrap(host))
+                @test nonzeros(B) !== nonzeros(A)
+                @test D{ComplexF32,Int32}(wrap(A)) isa D{ComplexF32,Int32}
             end
             for wrap in (transpose, adjoint, Symmetric, Hermitian)
                 C = 2 .* wrap(A)

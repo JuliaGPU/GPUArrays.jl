@@ -108,8 +108,11 @@ end
 function sparse_getindex(A::GPUSparseMatrix, I, J)
     @boundscheck checkbounds(A, I, J)
     m, n = size(A)
+    slice = I isa Integer || J isa Integer
+    # (the indices of a sparse vector have to be sorted)
+    slice && (A = canonicalize(A))
     rows, cols, vals = select_entries(A, range_index(I, m), range_index(J, n))
-    if I isa Integer || J isa Integer
+    if slice
         # entries of a single row or column are in order of the other index in every format
         return GPUSparseVector(I isa Integer ? cols : rows, vals,
                                I isa Integer ? length(range_index(J, n)) : length(range_index(I, m)))
