@@ -103,10 +103,8 @@ function Base.allunique(A::AnyGPUArray)
     s = sort(vec(A); lt)
     return !any(isequal.(view(s, 2:n), view(s, 1:n-1)))
 end
-# Base has `allunique(f, A)` since Julia 1.11
-if hasmethod(allunique, Tuple{Any, Any})
-    Base.allunique(f, A::AnyGPUArray) = allunique(map(f, vec(A)))
-end
+# Base only has `allunique(f, A)` since Julia 1.11, but Compat.jl adds it to older versions.
+Base.allunique(f, A::AnyGPUArray) = allunique(map(f, vec(A)))
 
 
 ## set operations

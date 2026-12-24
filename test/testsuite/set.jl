@@ -15,8 +15,11 @@ dups(ET, dims...) = ET <: Complex ? ET.(rand(1:3, dims...), rand(1:3, dims...)) 
         @test compare_exact(A -> unique(abs2, A), AT, ET[-2, 2, 1, -1])
         @test compare_exact(A -> unique!(A), AT, dups(ET, 1000))
         @test compare_exact(A -> unique!(abs2, A), AT, dups(ET, 1000))
-        if hasmethod(allunique, Tuple{Any, Any})
-            @test compare_exact(A -> allunique(abs2, A), AT, dups(ET, 3))
+        # Base has no `allunique(f, A)` on Julia 1.10
+        if AT <: AbstractGPUArray
+            for A in (dups(ET, 3), dups(ET, 10), ET[1, 2, 3])
+                @test allunique(abs2, adapt(AT, A)) === allunique(map(abs2, A))
+            end
         end
 
         # unique slices
