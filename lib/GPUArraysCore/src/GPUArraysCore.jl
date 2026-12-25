@@ -201,7 +201,8 @@ See also: [`allowscalar`](@ref).
 """
 macro allowscalar(ex)
     quote
-        local tls_value = get(task_local_storage(), :ScalarIndexing, nothing)
+        local tls_value =
+            get(task_local_storage(), :ScalarIndexing, nothing)::Union{Nothing,ScalarIndexing}
         task_local_storage(:ScalarIndexing, ScalarAllowed)
         @__tryfinally($(esc(ex)),
                       isnothing(tls_value) ? delete!(task_local_storage(), :ScalarIndexing)
