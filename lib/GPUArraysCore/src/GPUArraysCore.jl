@@ -59,7 +59,8 @@ function repl_frontend_task()
 end
 @noinline function get_repl_frontend_task()
     if isdefined(Base, :active_repl)
-        Base.active_repl.frontend_task
+        # (`active_repl` is untyped; `getfield` doesn't dispatch on it)
+        getfield(Base.active_repl, :frontend_task)::Union{Nothing,Missing,Task}
     else
         missing
     end
