@@ -266,16 +266,28 @@ Base.findall(f::Base.Fix2{typeof(in)}, A::AnyGPUArray) =                    # (B
 _findall_items(A) = ndims(A) == 0 ? LinearIndices(A) : keys(A)
 
 # logical indexing: Base's `LogicalIndex` iterates, so the mask becomes the indices it selects.
-# Those no longer carry the mask's shape, so a single mask is checked against the array first, as
-# Base does; a mask mixed with other indices is not (as before).
+# Those no longer carry the mask's shape, so it is checked first: a single mask against the array,
+# and one mixed with other indices against the dimensions it indexes.
 Base.to_index(::AnyGPUArray, I::AbstractArray{Bool}) = findall(I)
 Base.to_indices(A::AnyGPUArray, I::Tuple{AbstractArray{Bool}}) =
     (checkbounds(A, I[1]); (Base.to_index(A, I[1]),))
+Base.to_indices(A::AnyGPUArray, inds, I::Tuple{AbstractArray{Bool}, Vararg}) =
+    (_check_mask(A, inds, I);
+     invoke(Base.to_indices, Tuple{Any, Any, Tuple{AbstractArray{Bool}, Vararg}}, A, inds, I))
+# The mask must have the axes it indexes, which are the first of `inds`, and length one beyond them.
+# Base has had this rule since Julia 1.11, while 1.10 rejects some matrix masks that fit and
+# accepts some that don't.
+_check_mask(A, inds, I::Tuple{AbstractArray{Bool,N}, Vararg}) where {N} =
+    axes(I[1]) == ntuple(d -> get(inds, d, Base.OneTo(1)), Val(N)) || throw(BoundsError(A, I))
+# A vector next to only `CartesianIndex()`, which indexes no dimension, is still a single mask.
+_check_mask(A::AbstractArray{<:Any,N}, ::NTuple{N,Any},
+            I::Tuple{AbstractVector{Bool}, Vararg{CartesianIndex{0}}}) where {N} =
+    checkbounds(A, I[1])
 @static if VERSION < v"1.11.0-DEV.1157"
     # Base turns a trailing mask into a `LogicalIndex`, bypassing `to_index`
     Base.to_indices(A::AnyGPUArray, inds,
                     I::Tuple{Union{Array{Bool,N}, BitArray{N}}}) where {N} =
-        (Base.to_index(A, I[1]),)
+        (_check_mask(A, inds, I); (Base.to_index(A, I[1]),))
 end
 # ... except that a mask of the array's shape selects the values themselves, in one pass
 function Base.getindex(A::AbstractGPUArray, mask::AnyGPUArray{Bool})
