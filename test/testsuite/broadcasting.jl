@@ -247,6 +247,17 @@ function map_tests(AT, eltypes)
             end
         end
     end
+
+    @testset "map with types and compositions" begin
+        x, y, z = rand(Float32, 3), rand(Float32, 3), rand(Float32, 4)
+        if ComplexF32 in eltypes
+            for f in (ComplexF32, Complex, conj ∘ ComplexF32, abs ∘ Complex)
+                @test compare((d, x, y) -> map!(f, d, x, y), AT, zeros(ComplexF32, 3), x, y)
+                @test compare((x, y) -> map(f, x, y), AT, x, y)
+                @test compare((x, y) -> map(f, x, y), AT, x, z)
+            end
+        end
+    end
 end
 
 function vec3(AT, eltypes)

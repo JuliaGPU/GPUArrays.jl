@@ -116,6 +116,15 @@ end
 # the i-th element in memory order; linear indices need not start at 1
 @inline nth_element(x, i) = @inbounds x[firstindex(x) + i - 1]
 
+# `map!` passes its function to the kernel, which only takes `isbits` values. That excludes
+# types like `Complex`, and compositions with a type, which store it in a field.
+kernel_callable(f) = f
+kernel_callable(::Type{T}) where {T} = (xs...) -> T(xs...)
+function kernel_callable(f::ComposedFunction)
+    outer, inner = kernel_callable(f.outer), kernel_callable(f.inner)
+    return (xs...) -> outer(inner(xs...))
+end
+
 function Base.map!(f::F, dest::AnyGPUArray, x::AbstractArray, xs::Vararg{AbstractArray,N}) where {F,N}
     # like Base, pair up elements in memory order regardless of the containers' shapes,
     # stopping at the shortest one (destination included)
@@ -133,7 +142,7 @@ function Base.map!(f::F, dest::AnyGPUArray, x::AbstractArray, xs::Vararg{Abstrac
 
     kernel = map_kernel(get_backend(dest))
     config = KernelAbstractions.launch_config(kernel, common_length, nothing)
-    kernel(f, dest, srcs; ndrange = config[1], workgroupsize = config[2])
+    kernel(kernel_callable(f), dest, srcs; ndrange = config[1], workgroupsize = config[2])
 
     if eltype(dest) <: BrokenBroadcast
         throw(ArgumentError("Map operation resulting in $(eltype(eltype(dest))) is not GPU compatible"))
