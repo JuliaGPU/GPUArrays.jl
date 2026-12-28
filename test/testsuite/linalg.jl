@@ -1508,3 +1508,190 @@ end
         end
     end
 end
+
+@testsuite "linalg/qr" (AT, eltypes)->begin
+    # back-ends with a vendor QR (`qr!` of their arrays) only factor BLAS eltypes, and only solve
+    # tall and square problems (JuliaGPU/CUDA.jl#1458): test the rest where the generic QR is used
+    vendor = which(qr!, Tuple{typeof(AT(zeros(Float32, 1, 1)))}).module ∉ (LinearAlgebra, GPUArrays)
+    # older LAPACKs (Julia 1.10's) reject the QR of a matrix with no rows, which the CPU results need
+    cpu_empty = try qr(zeros(Float32, 0, 1)); true catch; false end
+    testable((m, n)) = m * n > 0 || (!vendor && (cpu_empty || m == n))
+
+    # Float32 and ComplexF32 for the BLAS eltypes, Float16 and ComplexF16 for the others (every
+    # eltype compiles all kernels again, which dominates the time of these tests)
+    @testset "$T" for T in (Float16, ComplexF16, Float32, ComplexF32)
+        T in eltypes || continue
+        vendor && !(T <: LinearAlgebra.BlasFloat) && continue
+        # tall, square, wide, a single row or column, and empty
+        shapes = test_shapes(T, ((6, 4), (4, 4), (4, 6), (1, 3), (3, 1), (1, 1), (0, 3), (3, 0), (0, 0)),
+                                ((6, 4), (4, 4), (4, 6)))
+        @testset "$(m)×$(n)" for (m, n) in filter(testable, shapes)
+            # a scaled perturbation of the identity, well conditioned for the narrow eltypes
+            A = rand(T, m, n) ./ T(2 * max(m, n, 1))
+            A[diagind(A)] .+= 2
+            B, C = rand(T, m, 2), rand(T, 2, m)
+
+            # the factors, which match LinearAlgebra's, and what they reconstruct
+            @test compare(A -> qr(A).R, AT, A)
+            @test compare(A -> Matrix(qr(A).Q), AT, A)
+            @test compare(A -> Matrix{complex(T)}(qr(A).Q), AT, A)
+            @test compare(A -> qr(A).Q * I, AT, A)
+            @test compare(A -> qr(A).Q * (2im * I), AT, A)
+            @test compare(A -> (F = qr(A); F.Q * F.R), AT, A)
+            @test compare(A -> (Q = qr(A).Q; Q * Q'), AT, A)
+            @test compare(A -> qr!(A, NoPivot()).R, AT, A)
+
+            # products with Q and its adjoint, from either side, of matrices and vectors, also
+            # of complex ones with real factorizations and of ones with only `n` rows (padded)
+            @test compare((A, B) -> qr(A).Q * B, AT, A, B)
+            @test compare((A, B) -> qr(A).Q' * B, AT, A, B)
+            @test compare((A, b) -> qr(A).Q' * b, AT, A, B[:, 1])
+            @test compare((A, C) -> C * qr(A).Q, AT, A, C)
+            @test compare((A, C) -> C * qr(A).Q', AT, A, C)
+            @test compare((A, B) -> lmul!(qr(A).Q, view(B, :, 2:2)), AT, A, B)
+            m > n && @test compare((A, B) -> qr(A).Q * B, AT, A, B[1:n, :])
+
+            if AT <: AbstractGPUArray
+                dA = AT(A)
+                # in place, also through the one-argument and `blocksize` methods
+                for factor! in (A -> qr!(A, NoPivot()), qr!,
+                                (T <: LinearAlgebra.BlasFloat ? (A -> qr!(A, NoPivot(); blocksize=2),) : ())...)
+                    dA = AT(A)
+                    F = factor!(dA)
+                    @test F.factors === dA
+                    @test Array(F.Q * F.R) ≈ A
+                end
+
+                # results stay on the device
+                F = qr(AT(A))
+                @test F.factors isa AT
+                @test F.Q * AT(B) isa AT
+                # (the CPU `Q` of BLAS eltypes is a `QRCompactWYQ`, whose adjoint has no in-place
+                # product with a complex matrix)
+                @test Array(lmul!(F.Q', AT(complex.(B)))) ≈ qr(A).Q' * complex.(B)
+                @test convert(typeof(dA), F.Q) isa typeof(dA)
+                @test Array(convert(typeof(dA), F.Q)) ≈ Matrix(qr(A).Q)
+                @test typeof(dA)(F.Q) isa typeof(dA)
+                @test Array(typeof(dA)(F.Q)) ≈ Matrix(qr(A).Q)
+
+                # least squares (tall), exact (square), and minimum norm (wide) solutions,
+                # compared with `A \ b` (LinearAlgebra's QR of BLAS eltypes cannot solve wide
+                # problems), also for complex right-hand sides of real factorizations
+                if m > 0 && n > 0 && (!vendor || m >= n)
+                    for b in (T <: Real ? (B[:, 1], B, complex.(B)) : (B[:, 1], B))
+                        db = AT(b)
+                        x = F \ db
+                        @test x isa AT
+                        @test Array(x) ≈ A \ b
+                        @test Array(db) == b
+                    end
+                    # (and wrappers that aren't strided)
+                    x = F \ transpose(AT(C))
+                    @test x isa AT
+                    @test Array(x) ≈ A \ transpose(C)
+                end
+            end
+
+            # views and wrappers of the input
+            @test compare(A -> qr(view(A, 1:m, 1:max(n - 1, 0))).R, AT, A)
+            @test compare(A -> qr(transpose(A)).R, AT, A)
+        end
+
+        # a zero column, which needs no reflection
+        A = rand(T, 5, 3)
+        A[:, 1] .= 0
+        @test compare(A -> (F = qr(A); F.Q * F.R), AT, A)
+        @test compare(A -> (Q = qr(A).Q; Q' * Q), AT, A)
+
+        if AT <: AbstractGPUArray
+            # in place on a strided view (whose columns LAPACK would need to be contiguous)
+            H = rand(T, 10, 3)
+            dH = AT(H)
+            V = view(dH, 2:2:10, :)
+            F = qr!(V, NoPivot())
+            @test F.factors === V
+            @test Array(F.Q * F.R) ≈ H[2:2:10, :]
+            @test Array(F.Q' * AT(H[2:2:10, :]))[1:3, :] ≈ Array(F.R)
+            @test Array(dH)[1:2:9, :] == H[1:2:9, :]
+
+            # products with strided views, which vendor libraries can't take (AMDGPU.jl's methods
+            # for its arrays pass them on, so test these where GPUArrays implements the products)
+            if !vendor
+                F = qr(AT(H[1:5, :]))
+                Qh = Array(F.Q * I)
+                K = rand(T, 10, 4)
+                dK = AT(K)
+                @test Array(lmul!(F.Q', view(dK, 2:2:10, :))) ≈ Qh' * K[2:2:10, :]
+                @test Array(dK)[1:2:9, :] == K[1:2:9, :]
+                @test Array(lmul!(F.Q, view(dK, 1:2:9, 1))) ≈ Qh * K[1:2:9, 1]
+                L = rand(T, 4, 10)
+                dL = AT(L)
+                @test Array(rmul!(view(dL, :, 2:2:10), F.Q')) ≈ L[:, 2:2:10] * Qh'
+                @test Array(dL)[:, 1:2:9] == L[:, 1:2:9]
+            end
+
+            F = qr(AT(H))
+            @test_throws DimensionMismatch F.Q * AT(zeros(T, 9))
+            @test_throws DimensionMismatch F \ AT(zeros(T, 9))
+
+            # negative entries and complex phases
+            A = T[1 -2; 3 4; -5 6]
+            T <: Complex && (A .+= T(im) .* T[2 1; -1 3; 4 -2])
+            F = qr(AT(A))
+            @test Array(F.Q * F.R) ≈ A
+            b = T[1, -2, 3]
+            @test Array(F.Q * AT(b)) ≈ Array(F.Q * I) * b
+
+            # the square Q, also from the left and by copying, which stays on the device
+            for Q in (F.Q, F.Q')
+                Qh = Array(Q * I)
+                for (result, expected) in ((copy(Q), Qh), (I * Q, Qh), (2 * Q, 2 * Qh), ((2im * I) * Q, 2im * Qh))
+                    @test result isa AT
+                    @test Array(result) ≈ expected
+                end
+            end
+
+            # a column times the 1×1 Q of a single row
+            if !vendor
+                Q1 = qr(AT(T <: Real ? T[2 3] : T[2+im 3])).Q
+                for Q in (Q1, Q1')
+                    @test Array(rmul!(AT(T[5, -1, 2]), Q)) ≈ T[5, -1, 2] .* Array(Q * I)[1]
+                end
+            end
+
+            # LAPACK's routines, which back-ends with a vendor library implement, with a given
+            # `τ`, and with fewer reflectors than the factorization has
+            if T <: LinearAlgebra.BlasFloat
+                A = rand(T, 6, 4)
+                A[diagind(A)] .+= 2
+                dA, dτ = AT(A), AT(zeros(T, 4))
+                Ah, τh = LinearAlgebra.LAPACK.geqrf!(copy(A))
+                @test LinearAlgebra.LAPACK.geqrf!(dA, dτ) === (dA, dτ)
+                @test Array(dA) ≈ Ah
+                @test Array(dτ) ≈ τh
+                B = rand(T, 6, 2)
+                for trans in ('N', T <: Real ? 'T' : 'C')
+                    expected = LinearAlgebra.LAPACK.ormqr!('L', trans, Ah, τh[1:2], copy(B))
+                    @test Array(LinearAlgebra.LAPACK.ormqr!('L', trans, dA, AT(Array(dτ)[1:2]), AT(B))) ≈ expected
+                end
+            end
+
+            # a column with nothing below the diagonal, where the signs can differ from LAPACK's
+            D = T[2 0; 0 3; 0 0]
+            F = qr(AT(D))
+            @test Array(F.Q * F.R) ≈ D
+            Qh = Array(F.Q * I)
+            @test Qh' * Qh ≈ I
+
+            # empty solves
+            if !vendor
+                for (m, n) in ((0, 3), (3, 0), (0, 0)), b in (zeros(T, m), zeros(T, m, 2))
+                    x = qr(AT(zeros(T, m, n))) \ AT(b)
+                    @test x isa AT
+                    @test size(x) == (n, size(b)[2:end]...)
+                    @test eltype(x) == T
+                end
+            end
+        end
+    end
+end

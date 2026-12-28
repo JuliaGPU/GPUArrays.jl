@@ -1,6 +1,7 @@
 # integration with LinearAlgebra stdlib
 
-using LinearAlgebra: MulAddMul, wrap, diagm, BlasReal, AbstractTriangular, AdjOrTrans
+using LinearAlgebra: MulAddMul, wrap, diagm, BlasReal, AbstractTriangular, AdjOrTrans,
+                     BlasFloat, BlasComplex, AbstractQ, AdjointQ, QRPackedQ
 
 # GPU-backed members of Base's StridedArray union match LinearAlgebra's BLAS methods,
 # but cannot be converted to host pointers. Route them to the generic GPU kernels, or to the
@@ -1642,6 +1643,229 @@ function LinearAlgebra.rmul!(A::AnyStridedGPUMatrix, G::LinearAlgebra.Givens)
     G.i2 > size(A, 2) && throw(DimensionMismatch("column indices for rotation are outside the matrix"))
     givens_rotate!(view(A, :, G.i1), view(A, :, G.i2), G.c, -conj(G.s))
     return A
+end
+
+## QR factorization
+
+# GPU arrays are strided, so LinearAlgebra factors them, and multiplies by the `Q` of their
+# factorization, with LAPACK, which needs host pointers. The methods here call
+# `LAPACK.geqrf!` and `LAPACK.ormqr!` instead, which back-ends with a vendor library
+# implement for their arrays, and implement these for other arrays, and the QR of other
+# eltypes, with Householder reflections packed as by LinearAlgebra's generic QR: a few array
+# operations per reflection, with its scalars computed on the host. (`Q` and `R` can differ
+# in sign from LAPACK's where a column needs no reflection, as LinearAlgebra's generic ones
+# do.)
+
+const GPUQRPackedQ = QRPackedQ{<:Any,<:AnyStridedGPUMatrix}
+const GPUQRQ = Union{GPUQRPackedQ,AdjointQ{<:Any,<:GPUQRPackedQ}}
+
+# LinearAlgebra's `reflector!` of the vector `[α; x]`, where `α` is the element of the
+# one-element view `a`: overwrites `α` with `β` and `x` with the tail of the Householder vector,
+# whose first element is an implicit one, and returns `τ`
+function gpu_reflector!(a, x)
+    ξ1 = @allowscalar a[1]
+    normu = hypot(abs(ξ1), norm(x))
+    iszero(normu) && return zero(ξ1 / normu)
+    ν = typeof(ξ1)(copysign(normu, real(ξ1)))
+    ξ1 += ν
+    @allowscalar a[1] = -ν
+    x ./= ξ1
+    return ξ1 / ν
+end
+
+# the Householder vector stored in column `k` of a packed factorization, with its implicit one
+function householder_vector(factors, k)
+    v = factors[k:end, k]
+    @allowscalar v[1] = one(eltype(v))
+    return v
+end
+
+# B = (I - τ v v') B, and A = A (I - τ v v')
+function reflect_left!(B, v, τ)
+    w = B' * v                      # (v' B)', a scalar for a vector `B`
+    B .-= v .* (τ .* w')
+    return B
+end
+function reflect_right!(A, v, τ)
+    w = A * v
+    A .-= (w .* τ) .* v'
+    return A
+end
+
+# LAPACK's geqrf: overwrites `A` with `R` and, below its diagonal, the Householder vectors
+function generic_geqrf!(A::AbstractMatrix{T}, τ::AbstractVector{T}) where {T}
+    m, n = size(A)
+    length(τ) == min(m, n) || throw(DimensionMismatch(lazy"tau has length $(length(τ)), but needs length $(min(m, n))"))
+    τh = zeros(T, min(m, n))
+    # (as in LinearAlgebra, complex matrices also reflect their last diagonal entry, to make it
+    # real)
+    for k in 1:min(m - 1 + !(T <: Real), n)
+        τh[k] = gpu_reflector!(view(A, k:k, k), view(A, k+1:m, k))
+        if k < n && !iszero(τh[k])
+            reflect_left!(view(A, k:m, k+1:n), householder_vector(A, k), conj(τh[k]))
+        end
+    end
+    copyto!(τ, τh)
+    return A, τ
+end
+
+# LAPACK's ormqr: `C = op(Q) C` (`side == 'L'`) or `C op(Q)` (`side == 'R'`), where `op` is the
+# identity (`trans == 'N'`) or the adjoint, and `Q = H_1 ⋯ H_k` has the Householder vectors of
+# its reflections `H_i = I - τ_i v_i v_i'` stored in `A`
+function generic_ormqr!(side::AbstractChar, trans::AbstractChar, A::AbstractMatrix,
+                        τ::AbstractVector, C::AbstractVecOrMat)
+    side in ('L', 'R') || throw(ArgumentError(lazy"side argument must be 'L' (left) or 'R' (right), got '$side'"))
+    trans in ('N', 'T', 'C') || throw(ArgumentError(lazy"trans argument must be 'N' (no transpose), 'T' (transpose), or 'C' (conjugate transpose), got '$trans'"))
+    eltype(A) <: Complex && trans == 'T' && throw(ArgumentError("trans argument 'T' is not supported for a complex Q, use 'C'"))
+    m = size(A, 1)
+    k = length(τ)
+    k <= min(m, size(A, 2)) || throw(DimensionMismatch(lazy"invalid number of reflectors: k = $k should be <= $(min(m, size(A, 2)))"))
+    if side == 'L'
+        size(C, 1) == m || throw(DimensionMismatch(lazy"for a left-sided multiplication, the first dimension of C, $(size(C, 1)), must equal the first dimension of A, $m"))
+    else
+        size(C, 2) == m || throw(DimensionMismatch(lazy"for a right-sided multiplication, the second dimension of C, $(size(C, 2)), must equal the first dimension of A, $m"))
+    end
+
+    adj = trans != 'N'
+    τh = Array(τ)
+    # Q C applies H_k first, Q' C applies H_1 first, and the other way around from the right
+    order = (side == 'L') == adj ? (1:k) : (k:-1:1)
+    for i in order
+        τi = adj ? conj(τh[i]) : τh[i]
+        iszero(τi) && continue
+        if side == 'L'
+            reflect_left!(C isa AbstractVector ? view(C, i:m) : view(C, i:m, :),
+                          householder_vector(A, i), τi)
+        elseif C isa AbstractVector
+            # a column, so `Q` is `1×1`: the reflection of the one-element `v_1 = [1]`
+            C .*= one(eltype(C)) - τi
+        else
+            reflect_right!(view(C, :, i:m), householder_vector(A, i), τi)
+        end
+    end
+    return C
+end
+
+# (`τ` can be a host vector, e.g. after LinearAlgebra converts the eltype of a factorization)
+for T in (:Float32, :Float64, :ComplexF32, :ComplexF64)
+    @eval begin
+        LinearAlgebra.LAPACK.geqrf!(A::AnyStridedGPUMatrix{$T}, τ::AbstractVector{$T}) =
+            generic_geqrf!(A, τ)
+        LinearAlgebra.LAPACK.ormqr!(side::AbstractChar, trans::AbstractChar,
+                                    A::AnyStridedGPUMatrix{$T}, τ::AbstractVector{$T},
+                                    C::AnyStridedGPUVecOrMat{$T}) =
+            generic_ormqr!(side, trans, A, τ, C)
+    end
+end
+
+# Vendor libraries address matrices by a leading dimension and vectors as contiguous, but the
+# back-ends' methods also accept views that these can't represent (e.g. with a step in the
+# rows), and empty arrays, which some libraries reject: only call `LAPACK` with others.
+lapack_operands(xs...) = all(x -> !isempty(x) && blas_matrix_layout(x), xs)
+
+LinearAlgebra.qr!(A::AnyStridedGPUMatrix, ::NoPivot) =
+    QR(generic_geqrf!(A, similar(A, min(size(A)...)))...)
+# (LinearAlgebra's method for BLAS eltypes calls LAPACK's geqrt, for the compact WY form, which
+# back-ends don't implement, with the block size)
+LinearAlgebra.qr!(A::AnyStridedGPUMatrix{<:BlasFloat}, ::NoPivot; blocksize=nothing) =
+    lapack_operands(A) ? QR(LAPACK.geqrf!(A)...) : QR(generic_geqrf!(A, similar(A, min(size(A)...)))...)
+
+qr_ormqr!(side, trans, A, τ, C) =
+    lapack_operands(A, τ, C) ? LAPACK.ormqr!(side, trans, A, τ, C) :
+                               generic_ormqr!(side, trans, A, τ, C)
+
+LinearAlgebra.lmul!(Q::GPUQRPackedQ, B::AnyStridedGPUVecOrMat) =
+    generic_ormqr!('L', 'N', Q.factors, Q.τ, B)
+LinearAlgebra.lmul!(Q::AdjointQ{<:Any,<:GPUQRPackedQ}, B::AnyStridedGPUVecOrMat) =
+    generic_ormqr!('L', 'C', Q.Q.factors, Q.Q.τ, B)
+LinearAlgebra.rmul!(A::AnyStridedGPUVecOrMat, Q::GPUQRPackedQ) =
+    generic_ormqr!('R', 'N', Q.factors, Q.τ, A)
+LinearAlgebra.rmul!(A::AnyStridedGPUVecOrMat, Q::AdjointQ{<:Any,<:GPUQRPackedQ}) =
+    generic_ormqr!('R', 'C', Q.Q.factors, Q.Q.τ, A)
+# ... and for BLAS eltypes, for which the above are ambiguous with LinearAlgebra's methods, with
+# the same eltype bounds as those (so that back-ends' methods stay more specific)
+LinearAlgebra.lmul!(Q::QRPackedQ{T,<:AnyStridedGPUMatrix}, B::AnyStridedGPUVecOrMat{T}) where {T<:BlasFloat} =
+    qr_ormqr!('L', 'N', Q.factors, Q.τ, B)
+LinearAlgebra.rmul!(A::AnyStridedGPUVecOrMat{T}, Q::QRPackedQ{T,<:AnyStridedGPUMatrix}) where {T<:BlasFloat} =
+    qr_ormqr!('R', 'N', Q.factors, Q.τ, A)
+for (S, trans) in ((:BlasReal, 'T'), (:BlasComplex, 'C'))
+    @eval begin
+        LinearAlgebra.lmul!(Q::AdjointQ{<:Any,<:QRPackedQ{T,<:AnyStridedGPUMatrix}}, B::AnyStridedGPUVecOrMat{T}) where {T<:$S} =
+            qr_ormqr!('L', $trans, Q.Q.factors, Q.Q.τ, B)
+        LinearAlgebra.rmul!(A::AnyStridedGPUVecOrMat{T}, Q::AdjointQ{<:Any,<:QRPackedQ{T,<:AnyStridedGPUMatrix}}) where {T<:$S} =
+            qr_ormqr!('R', $trans, Q.Q.factors, Q.Q.τ, A)
+    end
+end
+
+# LinearAlgebra applies `Q` to an identity matrix on the host to materialize it: `Q * I`,
+# `I * Q` and `copy(Q)` are the square `Q`, `Matrix(Q)` and `AT(Q)` the compact one with
+# `min(m, n)` columns
+function gpu_identity(Q::GPUQRQ, J::UniformScaling)
+    T = promote_type(eltype(Q), eltype(J))
+    factors = Q isa AdjointQ ? Q.Q.factors : Q.factors
+    return copyto!(similar(factors, T, size(Q)), J)
+end
+Base.:(*)(Q::GPUQRQ, J::UniformScaling) =
+    lmul!(convert(AbstractQ{promote_type(eltype(Q), eltype(J))}, Q), gpu_identity(Q, J))
+Base.:(*)(J::UniformScaling, Q::GPUQRQ) =
+    rmul!(gpu_identity(Q, J), convert(AbstractQ{promote_type(eltype(Q), eltype(J))}, Q))
+# (before Julia 1.13, LinearAlgebra implements these in terms of scaling by a number)
+Base.:(*)(Q::GPUQRQ, b::Number) = Q * (b * I)
+Base.:(*)(a::Number, Q::GPUQRQ) = (a * I) * Q
+Base.copymutable(Q::GPUQRQ) = Q * I
+function compact_q(Q::QRPackedQ)
+    m, n = size(Q.factors)
+    lmul!(Q, copyto!(similar(Q.factors, eltype(Q), m, min(m, n)), I))
+end
+Base.Matrix{T}(Q::QRPackedQ{S,<:AnyStridedGPUMatrix}) where {T,S} = Matrix{T}(Array(compact_q(Q)))
+# (also what LinearAlgebra's `convert(AT, Q)` calls; typed on any `AbstractQ` so that the
+# back-ends' constructors for their arrays stay more specific)
+(::Type{AT})(Q::AbstractQ) where {AT<:AbstractGPUArray} = AT(gpu_matrix(Q))
+gpu_matrix(Q::AbstractQ) = Matrix(Q)
+gpu_matrix(Q::GPUQRPackedQ) = compact_q(Q)
+
+# `F \ B` pads the right-hand side to the solution's size (for wide problems) in a host array,
+# or, since JuliaLang/LinearAlgebra.jl#1746, in one like it if it is strided
+@static if hasmethod(LinearAlgebra._zeros, Tuple{Type{Float32},Vector{Float32},Factorization})
+    for AT in (:AnyGPUArray, :AnyStridedGPUArray)
+        @eval LinearAlgebra._zeros(::Type{T}, B::Union{$AT{<:Any,1},$AT{<:Any,2}}, F::Factorization) where {T} =
+            fill!(similar(B, T, LinearAlgebra._ret_size(F, B)), zero(T))
+    end
+else
+    LinearAlgebra._zeros(::Type{T}, b::AnyGPUVector, n::Integer) where {T} =
+        fill!(similar(b, T, max(length(b), n)), zero(T))
+    LinearAlgebra._zeros(::Type{T}, B::AnyGPUMatrix, n::Integer) where {T} =
+        fill!(similar(B, T, max(size(B, 1), n), size(B, 2)), zero(T))
+end
+
+# LinearAlgebra's minimum-norm solution of a wide problem, which indexes element by element:
+# reflections on the rows of `R` (from the right) reduce it to a triangle, whose solution they
+# then map back
+function LinearAlgebra._wide_qr_ldiv!(F::QR{T,<:AnyStridedGPUMatrix}, B::AnyStridedGPUMatrix{T}) where {T}
+    m, n = size(F)
+    lmul!(F.Q', view(B, 1:m, :))
+    R = F.R
+    τ = zeros(T, m)
+    for k in m:-1:1
+        # reflect row `k` within columns `k` and `m+1:n`, and the rows above it with it
+        x = view(R, k, m+1:n)
+        τ[k] = gpu_reflector!(view(R, k:k, k), x)
+        if k > 1
+            w = view(R, 1:k-1, k) .+ view(R, 1:k-1, m+1:n) * conj.(x)
+            w .*= τ[k]
+            view(R, 1:k-1, k) .-= w
+            view(R, 1:k-1, m+1:n) .-= w .* transpose(x)
+        end
+    end
+    ldiv!(UpperTriangular(view(R, :, 1:m)), view(B, 1:m, :))
+    view(B, m+1:size(B, 1), :) .= zero(T)
+    for k in 1:m
+        s = view(B, k, :) .+ transpose(view(B, m+1:n, :)) * view(R, k, m+1:n)
+        s .*= τ[k]
+        view(B, k, :) .-= s
+        view(B, m+1:n, :) .-= conj.(view(R, k, m+1:n)) .* transpose(s)
+    end
+    return B
 end
 
 ## identity and zero equality check
