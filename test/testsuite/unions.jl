@@ -229,4 +229,10 @@ end
         resize!(c, 1)
         @test identical(Array(c), [nothing])
     end
+
+    @testset "map of 0-d arrays" begin
+        # like Base, the element type is that of the result
+        x = AT(fill(1f0))
+        @test eltype(map((x, y) -> x == y ? missing : true, x, x)) === Missing
+    end
 end

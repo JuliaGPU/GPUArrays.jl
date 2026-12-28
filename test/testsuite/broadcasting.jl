@@ -245,6 +245,16 @@ function map_tests(AT, eltypes)
             @test compare(AT, rand(ET, ()), rand(ET, ())) do x, y
                 map(+, x, y)
             end
+            # like Base, mapping over adjoint vectors preserves the wrapper
+            let x = AT(rand(ET, 3))
+                @test map(+, x', x') isa Adjoint
+                @test Array(map(+, x', x')) == Array(x' .+ x')
+            end
+            # unsupported element types are reported before compiling a kernel
+            if AT <: AbstractGPUArray
+                @test_throws ArgumentError map((x, y) -> string(x), AT(rand(ET, 2)), AT(rand(ET, 2)))
+                @test_throws ArgumentError map((x, y) -> string(x), AT(rand(ET, 2)), AT(rand(ET, 3)))
+            end
         end
     end
 
