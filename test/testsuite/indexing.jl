@@ -143,6 +143,21 @@ end
         end
     end
 
+    @testset "empty index, others out of bounds" begin
+        a, e = rand(Float32, 3, 4), Int[]
+        for f in ((a, e) -> a[4, e], (a, e) -> a[e, 5], (a, e) -> a[2:4, e],
+                  (a, e) -> a[e, 1, 2], (a, e) -> (a[4, e] = Float32[]; a),
+                  # in bounds
+                  (a, e) -> a[3, e], (a, e) -> a[e, 1:4], (a, e) -> (a[3, e] = Float32[]; a))
+            @test compare_exact(f, AT, a, e)
+            @test compare_exact(a -> f(a, e), AT, a)    # (a host index)
+        end
+        @test compare_exact((a, i, e) -> a[i, e], AT, a, [1, 4], e)
+        # an empty dimension has no index in bounds
+        @test compare_exact(a -> a[:, 5], AT, rand(Float32, 0, 4))
+        @test compare_exact((a, e) -> a[1, 1, e], AT, rand(Float32, 1, 0, 0), e)
+    end
+
     @testset "GPU source" begin
         a = rand(Float32, 3)
         i = rand(1:3, 2)

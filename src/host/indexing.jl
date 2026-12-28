@@ -65,7 +65,11 @@ end
 
 @propagate_inbounds function vectorized_getindex!(dest::AbstractGPUArray,
                                                   src::AbstractArray, Is...)
-    any(isempty, Is) && return dest # indexing with empty array
+    if any(isempty, Is)
+        # (not converted for the GPU: an empty index can have any element type, like `[]`)
+        @boundscheck checkbounds(src, Is...)
+        return dest
+    end
     idims = map(length, Is)
 
     # NOTE: we are pretty liberal here supporting non-GPU indices...
@@ -104,7 +108,10 @@ end
     isempty(Is) && return dest
     idims = length.(Is)
     len = prod(idims)
-    len==0 && return dest
+    if len == 0
+        @boundscheck checkbounds(dest, Is...)
+        return dest
+    end
     if length(src) != len
         if length(src) == 1
             throw(ArgumentError("indexed assignment with a single value to possibly many locations is not supported; perhaps use broadcasting `.=` instead?"))
