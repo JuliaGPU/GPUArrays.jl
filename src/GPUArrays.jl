@@ -12,6 +12,7 @@ using Base.Cartesian
 
 using Adapt
 using LLVM.Interop: assume
+using GPUToolbox: Callback
 
 using Reexport
 @reexport using GPUArraysCore

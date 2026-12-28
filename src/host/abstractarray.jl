@@ -22,7 +22,7 @@ export DataRef, unsafe_free!
 # and may hand it out again (see `is_cached_storage`).
 mutable struct RefCounted{D}
   obj::D
-  finalizer
+  finalizer::Union{Nothing,Callback}
   count::Threads.Atomic{Int}
   cached::Bool
 end
@@ -35,13 +35,18 @@ function retain(rc::RefCounted)
     return
 end
 
-function release(rc::RefCounted, args...)
+function release(rc::RefCounted)
     if rc.count[] == 0
         throw(ArgumentError("Attempt to release freed data."))
     end
     refcount = Threads.atomic_add!(rc.count, -1)
-    if refcount == 1 && rc.finalizer !== nothing
-        rc.finalizer(rc.obj, args...)
+    if refcount == 1
+        finalizer = rc.finalizer
+        # callbacks can't be called when they come from a package image. device memory is gone
+        # by then too, as it belonged to the process that precompiled the package.
+        if finalizer !== nothing && isvalid(finalizer)
+            finalizer()
+        end
     end
     return
 end
@@ -64,8 +69,11 @@ mutable struct DataRef{D}
     cached::Bool
 end
 
-function DataRef(finalizer, ref::D) where {D}
-    rc = RefCounted{D}(ref, finalizer, Threads.Atomic{Int}(1), false)
+# the type of `finalizer` isn't part of that of the reference, so store it as a `Callback`,
+# which programs compiled with `juliac --trim` can call. (this needs to specialize on `F`)
+function DataRef(finalizer::F, ref::D) where {F,D}
+    callback = finalizer === nothing ? nothing : Callback(() -> finalizer(ref))
+    rc = RefCounted{D}(ref, callback, Threads.Atomic{Int}(1), false)
     DataRef{D}(rc, false, false)
 end
 DataRef(ref; kwargs...) = DataRef(nothing, ref; kwargs...)
