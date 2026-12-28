@@ -479,8 +479,10 @@ end
 end
 
 # the CSR layout of a COO matrix, borrowing its buffers
-csr_view(A::GPUSparseMatrixCOO) =
+function csr_view(A::GPUSparseMatrixCOO)
+    is_canonical(A) || return assemble_coordinates(GPUSparseMatrixCSR, A)
     GPUSparseMatrixCSR(compress(A.rowInd, size(A, 1)), A.colInd, A.nzVal, size(A))
+end
 
 # whether a flattened broadcast is zero where all of its sparse arguments are, which needs all
 # other arguments to be scalars

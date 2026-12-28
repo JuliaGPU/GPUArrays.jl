@@ -122,6 +122,16 @@ Base.getindex(A::GPUSparseTransposed, I::SparseRangeIndex, J::SparseRangeIndex) 
 
 SparseArrays.sparse(A::Union{GPUSparseWrapped,GPUSparseTriangular}; kwargs...) =
     sparse(materialize(A); kwargs...)
+# (transposes have their own constructors, which avoid some of the conversions)
+for S in (:GPUSparseMatrixCSR, :GPUSparseMatrixCSC, :GPUSparseMatrixCOO)
+    @eval begin
+        $S(A::Union{GPUSparseStructured,GPUSparseTriangular}) = convert($S, materialize(A))
+        $S{Tv}(A::Union{GPUSparseStructured,GPUSparseTriangular}) where {Tv} =
+            with_eltypes($S(A), Tv)
+        $S{Tv,Ti}(A::Union{GPUSparseStructured,GPUSparseTriangular}) where {Tv,Ti} =
+            with_eltypes($S(A), Tv, Ti)
+    end
+end
 SparseArrays.SparseMatrixCSC(A::GPUSparseWrapped) = SparseMatrixCSC(materialize(A))
 SparseArrays.SparseMatrixCSC{Tv}(A::GPUSparseWrapped) where {Tv} =
     SparseMatrixCSC{Tv}(SparseMatrixCSC(A))
