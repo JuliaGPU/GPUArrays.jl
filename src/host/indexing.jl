@@ -159,8 +159,6 @@ end
 # ... except for a logical mask, which must have the indexed axes (Base's rule)
 Base.checkindex(::Type{Bool}, inds::AbstractUnitRange, I::IndexGPUArray{Bool}) =
     ndims(I) == 1 && Base.axes1(I) == inds
-Base.checkindex(::Type{Bool}, inds::Tuple, I::IndexGPUArray{Bool}) =
-    length(inds) == ndims(I) && all(map(==, inds, axes(I)))
 
 @inline function Base.checkindex(::Type{Bool}, inds::Tuple,
                                  I::IndexGPUArray{<:CartesianIndex})
