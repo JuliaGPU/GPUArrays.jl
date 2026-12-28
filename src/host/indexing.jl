@@ -110,15 +110,13 @@ end
     len = prod(idims)
     if len == 0
         @boundscheck checkbounds(dest, Is...)
-        return dest
     end
-    if length(src) != len
-        if length(src) == 1
-            throw(ArgumentError("indexed assignment with a single value to possibly many locations is not supported; perhaps use broadcasting `.=` instead?"))
-        else
-            throw(DimensionMismatch("dimensions must match: a has "*string(length(src))*" elements, b has  "*string(len)))
-        end
+    if !(src isa AbstractArray) && (len == 0 || length(src) != len)
+        throw(ArgumentError("indexed assignment with a single value to possibly many locations is not supported; perhaps use broadcasting `.=` instead?"))
+    elseif length(src) != len
+        throw(DimensionMismatch("dimensions must match: a has "*string(length(src))*" elements, b has  "*string(len)))
     end
+    len == 0 && return dest
 
     # NOTE: we are pretty liberal here supporting non-GPU indices...
     Is = map(adapt(ToGPU(dest)), Is)

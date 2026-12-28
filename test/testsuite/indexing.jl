@@ -158,6 +158,23 @@ end
         @test compare_exact((a, e) -> a[1, 1, e], AT, rand(Float32, 1, 0, 0), e)
     end
 
+    @testset "assigning a source of the wrong size" begin
+        a = rand(Float32, 3, 4)
+        for I in ((1, Int[]), (Int[],), (falses(3, 4),), (:, falses(4)), (1, 1:2))
+            for x in (Float32[], Float32[5], Float32[1, 2, 3])
+                @test compare_exact((a, x) -> (a[I...] = x; a), AT, a, x)
+                @test compare_exact((a, x) -> (view(a, 1:3, :)[I...] = x; a), AT, a, x)
+            end
+            @test compare_exact(a -> (a[I...] = 1; a), AT, a)
+            @test compare_exact(a -> (a[I...] .= 1; a), AT, a)      # (broadcasting is fine)
+        end
+        # to an empty selection, a value without elements or a length is still a single value,
+        # and the bounds are checked first
+        for x in ((), nothing, Float32[5]), i in (1, 4)
+            @test compare_exact(a -> (a[i, Int[]] = x; a), AT, a)
+        end
+    end
+
     @testset "GPU source" begin
         a = rand(Float32, 3)
         i = rand(1:3, 2)
