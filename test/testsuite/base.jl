@@ -258,6 +258,14 @@ end
         end
     end
 
+    @testset "copyto! between overlapping views" begin
+        # (large enough for a GPU to overwrite elements before all of them are read)
+        a = rand(Float32, 512, 512)
+        @test compare(a -> copyto!(a, view(a, 512:-1:1, :)), AT, a)
+        @test compare(a -> (copyto!(view(a, 512:-1:1, :), a); a), AT, a)
+        @test compare(a -> (copyto!(view(a, 2:512, :), view(a, 1:511, :)); a), AT, a)
+    end
+
     @testset "copyto! of blocks" begin
         # every combination of host and device operands, against Base on `Array`s
         function test_block(dst, Rdst, src, Rsrc)

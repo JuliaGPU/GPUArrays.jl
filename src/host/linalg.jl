@@ -110,7 +110,7 @@ end
 # destination of any shape. Only when the shapes match can the wrapper be applied in place.
 for (W, f!) in ((:Adjoint, :adjoint!), (:Transpose, :transpose!))
     @eval function Base.copyto!(A::AbstractGPUArray{T,N}, B::$W{T, <:AbstractGPUArray{T,N}}) where {T,N}
-        axes(A) == axes(B) && return $f!(A, parent(B))
+        axes(A) == axes(B) && return $f!(A, Base.unalias(A, parent(B)))
         copyto!(A, 1, Base.unalias(A, B), 1, length(B))
     end
 end

@@ -176,6 +176,21 @@ end
         end
     end
 
+    @testset "assigning from overlapping memory" begin
+        # (large enough for a GPU to overwrite elements before all of them are read)
+        a = rand(Float32, 64, 64)
+        @test compare(a -> (a[:, 2:64] = view(a, :, 1:63); a), AT, a)
+        @test compare(a -> (a[2:64, :] = view(a, 1:63, :); a), AT, a)
+        @test compare(a -> (a[64:-1:1, :] = a; a), AT, a)
+        @test compare(a -> (a[:, :] = a'; a), AT, a)
+        @test compare(a -> (view(a, 1:2:64, :)[:, 64:-1:1] = view(a, 1:2:64, :); a), AT, a)
+        @test compare((a, i) -> (a[:, i] = a; a), AT, a, randperm(64))
+        # an index that is overwritten
+        @test compare(i -> (i[i] = 1:4096; i), AT, randperm(4096))
+        # no overlap
+        @test compare(a -> (a[1:32, :] = view(a, 33:64, :); a), AT, a)
+    end
+
     @testset "Broadcasting exceptions" begin
         @testset "$T" for T in representative_eltypes(eltypes)
             x = AT(zeros(T, (10, 10, 10, 10)))
