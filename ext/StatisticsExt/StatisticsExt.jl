@@ -8,7 +8,7 @@ using Statistics
 # Two passes, as Statistics.jl: `mean` first, then the sum of `abs2(a - m)`, fused into one
 # reduction. The result has the real floating-point type of `A`'s elements, as Statistics.jl's
 # `varm!`, whatever the type of the supplied means.
-function Statistics.varm(A::AbstractGPUArray{<:Number}, M::AbstractArray{<:Number};
+function Statistics.varm(A::AnyGPUArray{<:Number}, M::AbstractArray{<:Number};
                          dims=:, corrected::Bool=true)
     # (Statistics.jl throws a MethodError here, from subtracting the array of means from each
     # element)
@@ -36,13 +36,13 @@ function Statistics.varm(A::AbstractGPUArray{<:Number}, M::AbstractArray{<:Numbe
     return eltype(S) === T ? (S .*= λ) : broadcast(s -> oftype(λ, s) * λ, S)
 end
 
-Statistics.stdm(A::AbstractGPUArray{<:Number}, m::AbstractArray{<:Number}, dim::Int; corrected::Bool=true) =
+Statistics.stdm(A::AnyGPUArray{<:Number}, m::AbstractArray{<:Number}, dim::Int; corrected::Bool=true) =
     sqrt.(varm(A,m;dims=dim,corrected=corrected))
 
-Statistics._std(A::AbstractGPUArray, corrected::Bool, mean, dims) =
+Statistics._std(A::AnyGPUArray, corrected::Bool, mean, dims) =
     sqrt.(Statistics.var(A; corrected=corrected, mean=mean, dims=dims))
 
-Statistics._std(A::AbstractGPUArray, corrected::Bool, mean, ::Colon) =
+Statistics._std(A::AnyGPUArray, corrected::Bool, mean, ::Colon) =
     sqrt.(Statistics.var(A; corrected=corrected, mean=mean, dims=:))
 
 function Statistics.cov2cor!(C::AbstractGPUMatrix{T}, xsd::AbstractGPUArray) where T
