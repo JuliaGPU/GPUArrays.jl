@@ -59,7 +59,9 @@ function repl_frontend_task()
 end
 @noinline function get_repl_frontend_task()
     if isdefined(Base, :active_repl)
-        Base.active_repl.frontend_task
+        # `active_repl` is untyped, so `getproperty` would be a dynamic call,
+        # which `juliac --trim` rejects
+        getfield(Base.active_repl, :frontend_task)::Task
     else
         missing
     end
@@ -201,7 +203,8 @@ See also: [`allowscalar`](@ref).
 """
 macro allowscalar(ex)
     quote
-        local tls_value = get(task_local_storage(), :ScalarIndexing, nothing)
+        local tls_value =
+            get(task_local_storage(), :ScalarIndexing, nothing)::Union{Nothing,ScalarIndexing}
         task_local_storage(:ScalarIndexing, ScalarAllowed)
         @__tryfinally($(esc(ex)),
                       isnothing(tls_value) ? delete!(task_local_storage(), :ScalarIndexing)

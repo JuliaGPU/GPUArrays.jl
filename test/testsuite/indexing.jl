@@ -20,6 +20,15 @@
 
         @allowscalar y = 42
         @test y == 42
+
+        # the previous setting is restored, also when nested or after an error
+        @allowscalar begin
+            @allowscalar x[] = 3
+            @test x[] == 3
+        end
+        @test_throws ErrorException x[]
+        @test_throws DivideError @allowscalar div(1, 0)
+        @test_throws ErrorException x[]
     end
 
     @allowscalar @testset "getindex" begin
