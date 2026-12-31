@@ -112,6 +112,28 @@ using Statistics
     end
 end
 
+@testsuite "statistics/views" (AT, eltypes)->begin
+    # views that aren't contiguous stay a `SubArray`
+    if Float32 in eltypes
+        x = rand(Float32, 4, 5, 2)
+        for f in (A -> view(A, 1, :, :), A -> view(A, 1:2:3, :, :), A -> view(A, :, [1, 4], :),
+                  A -> view(A, 2, :, 1), A -> PermutedDimsArray(A, (3, 1, 2)))
+            for g in (mean, var, std)
+                @test compare(A -> g(f(A)), AT, x)
+                @test compare(A -> g(f(A); dims = 1), AT, x)
+            end
+            @test compare(A -> mean(abs2, f(A)), AT, x)
+            @test compare(A -> mean(abs2, f(A); dims = 1), AT, x)
+            @test compare(A -> varm(f(A), mean(f(A); dims = 1); dims = 1), AT, x)
+            @test compare(A -> stdm(f(A), mean(f(A); dims = 1); dims = 1), AT, x)
+        end
+        @test compare(A -> mean(view(A, 1, :, :); dims = 2), AT, x)
+        @test compare(A -> var(view(A, 1:2:3, :, :); dims = (1, 3)), AT, x)
+        @test compare(A -> mean(A'; dims = 1), AT, x[:, :, 1])
+        @test compare(A -> std(A'; dims = 2), AT, x[:, :, 1])
+    end
+end
+
 @testsuite "statistics/cov cor" (AT, eltypes)->begin
     @testset "cov and cor of integers" begin
         if Int64 in eltypes && Float64 in eltypes

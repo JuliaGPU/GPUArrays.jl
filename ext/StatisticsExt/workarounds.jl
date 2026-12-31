@@ -13,7 +13,7 @@
 # Like Statistics.jl, accumulate in the floating-point type of the result and divide
 # afterwards: summing integers overflows, and scaling each term first loses precision.
 # The accumulator type is inferred, as computing it from `first(A)` would need scalar indexing.
-function Statistics._mean(f, A::AbstractGPUArray, dims)
+function Statistics._mean(f, A::AnyGPUArray, dims)
     isempty(A) && return sum(f, A; dims) / 0
     S = Base.promote_op(f, eltype(A))
     T = promote_type(Base.promote_op(/, S, Int), S)
