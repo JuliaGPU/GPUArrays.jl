@@ -60,6 +60,16 @@ end
         @test compare_exact((A, m) -> A[m], AT, a, m)
     end
     @test compare_exact((A, m) -> view(A, 1:5, :)[m], AT, rand(Float32, 10, 4), rand(Bool, 5, 4))
+    # ... which may differ from the array's in trailing dimensions of length one, but no others
+    # (Base accepts this since Julia 1.11, and throws before)
+    for (sz, msz) in (((2, 3), (2, 3, 1)), ((2, 3, 1), (2, 3)), ((2, 3), (2, 3, 2)))
+        a, m = rand(Float32, sz), repeat(Bool[1 0 1; 0 1 1], outer=(1, 1, msz[3:end]...))
+        for f in ((A, m) -> A[m], (A, m) -> view(A, 2:-1:1, :)[m], (A, m) -> view(A, m) .+ 1,
+                  (A, m) -> (A[m] = A[1:4]; A), (A, m) -> (A[m] .= 0; A))
+            @test compare_exact(f, AT, a, m)
+            @test compare_exact(A -> f(A, m), AT, a)            # (a host mask)
+        end
+    end
     # ... and a mask that does not fit the array, though every index it selects is in bounds
     for (a, m) in ((rand(Float32, 3), Bool[1, 0]), (rand(Float32, 2, 3), Bool[1 0; 1 0; 0 0]))
         @test compare_exact((A, m) -> A[m], AT, a, m)
