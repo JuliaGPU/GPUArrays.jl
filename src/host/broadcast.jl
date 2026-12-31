@@ -55,8 +55,35 @@ end
     if eltype(dest) <: BrokenBroadcast
         throw(ArgumentError("Broadcast operation resulting in $(eltype(eltype(dest))) is not GPU compatible"))
     end
+    # (resolves aliasing by object identity, so this has to happen before flattening)
     bc = Broadcast.preprocess(dest, bc)
+    if ndims(dest) > 1 && dest isa AbstractGPUArray && can_flatten(bc, axes(dest))
+        dest_flat = vec(dest)
+        _launch_broadcast!(dest_flat, flatten(bc, axes(dest_flat)))
+    else
+        _launch_broadcast!(dest, bc)
+    end
+    return dest
+end
 
+# When every array in a broadcast is dense and has the axes of the destination, elements can
+# be paired up by linear index, which saves computing a Cartesian index for each of them.
+@inline can_flatten(bc::Broadcasted, ax) = can_flatten_args(bc.args, ax)
+@inline can_flatten(x::Broadcast.Extruded, ax) = can_flatten(x.x, ax)
+@inline can_flatten(x::AbstractGPUArray, ax) = ndims(x) == 0 || axes(x) == ax
+@inline can_flatten(x::Union{Number, Ref}, ax) = true
+@inline can_flatten(x, ax) = false
+@inline can_flatten_args(::Tuple{}, ax) = true
+@inline can_flatten_args(args::Tuple, ax) =
+    can_flatten(first(args), ax) && can_flatten_args(Base.tail(args), ax)
+
+@inline flatten(bc::Broadcasted{Style}, ax) where {Style} =
+    Broadcasted{Style}(bc.f, map(arg -> flatten(arg, ax), bc.args), ax)
+@inline flatten(x::Broadcast.Extruded, ax) = flatten(x.x, ax)
+@inline flatten(x::AbstractGPUArray, ax) = ndims(x) == 0 ? x : vec(x)
+@inline flatten(x, ax) = x
+
+@inline function _launch_broadcast!(dest::AbstractArray, bc::Broadcasted)
     @kernel function broadcast_kernel_linear(dest, bc)
         I = @index(Global, Linear)
         @inbounds dest[I] = bc[I]
