@@ -137,9 +137,9 @@ Explicitly stored zeros are allowed. Operations rely on these invariants and pre
 
 Use `sparse(I, J, V, m, n)` to assemble a matrix from coordinates in any order. As existing code
 constructs COO matrices from such coordinates directly, some operations sort the entries if
-needed, and combine repeated ones: conversions to another format, out-of-place broadcasts,
-sparse × sparse products and slices that return a vector. Other operations, such as products
-with dense arrays, give wrong results.
+needed, and combine repeated ones: conversions to another format or to a dense array,
+out-of-place broadcasts, sparse × sparse products and slices that return a vector. Other
+operations, such as products with dense arrays, give wrong results.
 
 The structs are immutable, and the same struct is used inside kernels: `adapt` converts
 each buffer, so a kernel that receives a `GPUSparseMatrixCSR` can read `A.rowPtr`,

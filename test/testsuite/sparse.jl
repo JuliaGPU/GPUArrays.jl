@@ -996,6 +996,7 @@ function sparse_dense_conversions(AT, eltypes)
             @test Array(C[I[1], :]) == Array(R[I[1], :])
             @test Array(C[:, J[1]]) == Array(R[:, J[1]])
             E = gpu_sparse(AT, GPUSparseMatrixCSC, SparseMatrixCSC{ET,Int32}(one(ET) * LinearAlgebra.I, 7, 7))
+            @test Array(copyto!(AT(ones(ET, size(R))), C)) == Array(AT(C)) == Array(R)
             @test Array(C * E) == Array(R)
             @test Array(mul!(similar(E, ET, size(R)), C, E)) == Array(R)
 

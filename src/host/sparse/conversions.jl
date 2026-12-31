@@ -303,8 +303,8 @@ end
 end
 
 # densify on the device, into the first `length(src)` elements of `dst` (in column-major
-# order, like `copyto!` between dense arrays). The formats are canonical, so every element
-# is written at most once.
+# order, like `copyto!` between dense arrays). Every element is written at most once, as COO
+# matrices with repeated entries are made canonical first.
 function Base.copyto!(dst::AnyGPUArray, src::GPUSparseArray)
     length(dst) >= length(src) || throw(BoundsError(dst, length(src)))
     # (`dst` is cleared before the entries are read)
@@ -317,6 +317,7 @@ function Base.copyto!(dst::AnyGPUArray, src::GPUSparseArray)
                                            src.nzVal, size(src, 1), src isa GPUSparseMatrixCSR;
                                            ndrange=major_dim(src))
     elseif src isa GPUSparseMatrixCOO
+        src = canonicalize(src)
         densify_coo_kernel(backend)(dst, src.rowInd, src.colInd, src.nzVal, size(src, 1);
                                     ndrange=nnz(src))
     else
