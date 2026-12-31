@@ -344,6 +344,12 @@ function aliased_view(AT, eltypes)
             B .*= sign.(view(B, 1:4:9))
             B
         end
+
+        # Dense slices with identical axes can overlap (#921).
+        @test compare(AT, rand(ET, 8, 7, 5)) do B
+            @views B[:, :, 2:end] .= B[:, :, 1:end-1] .+ B[:, :, 2:end]
+            B
+        end
     end
 end
 
