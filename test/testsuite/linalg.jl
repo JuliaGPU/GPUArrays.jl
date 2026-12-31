@@ -37,6 +37,10 @@
             @test_throws BoundsError copyto!(AT(rand(Float32, 2, 1)), f(AT(rand(Float32, 2, 2))))
             @test compare(x -> copyto!(x, f(x)), AT, rand(Float32, 2, 3))
         end
+
+        @testset "copyto! from $f of the destination" for f in (adjoint, transpose)
+            @test compare(x -> copyto!(x, f(x)), AT, rand(Float32, 64, 64))
+        end
     end
 
     @testset "tr" begin

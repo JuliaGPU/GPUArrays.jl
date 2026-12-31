@@ -122,9 +122,20 @@ end
     Is = map(adapt(ToGPU(dest)), Is)
     @boundscheck checkbounds(dest, Is...)
 
+    # the kernel reads and writes in no particular order, so like Base, copy a source or index
+    # that overlaps with the elements that are assigned to
+    src = adapt(ToGPU(dest), src)
+    if src isa AbstractArray && Base.mightalias(dest, src)
+        # (an index array is on the device, so then assume that every element is assigned to)
+        assigned = Is isa Tuple{Vararg{Union{Real,AbstractRange}}} ? view(dest, Is...) : dest
+        # (not `Base.unalias`, which copies the entire parent of a strided view)
+        Base.mightalias(assigned, src) && (src = copy(src))
+    end
+    Is = map(I -> Base.unalias(dest, I), Is)
+
     # one work item per index, not per destination element: with repeated indices
     # there can be more assignments than elements, and each of them must be performed
-    setindex_kernel(get_backend(dest))(dest, adapt(ToGPU(dest), src), idims, len, Is...;
+    setindex_kernel(get_backend(dest))(dest, src, idims, len, Is...;
              ndrange = len)
     return dest
 end

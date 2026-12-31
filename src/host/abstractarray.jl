@@ -305,6 +305,8 @@ function Base.copyto!(dest::AnyGPUArray, dstart::Integer,
     destinds, srcinds = LinearIndices(dest), LinearIndices(src)
     (checkbounds(Bool, destinds, dstart) && checkbounds(Bool, destinds, dstart+n-1)) || throw(BoundsError(dest, dstart:dstart+n-1))
     (checkbounds(Bool, srcinds, sstart)  && checkbounds(Bool, srcinds, sstart+n-1))  || throw(BoundsError(src,  sstart:sstart+n-1))
+    # the kernel reads and writes in no particular order
+    Base.mightalias(dest, src) && (src = copy(src))
     kernel = linear_copy_kernel!(get_backend(dest))
     kernel(dest, dstart, src, sstart, n; ndrange=n)
     return dest
