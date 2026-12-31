@@ -11,6 +11,7 @@ end
     unknown_wrapper(AT, eltypes)
     composed_function(AT, eltypes)
     aliased_view(AT, eltypes)
+    equal_axes(AT, eltypes)
 end
 
 test_idx(idx, A::AbstractArray{T}) where T = A[idx] * T(2)
@@ -361,6 +362,39 @@ function composed_function(AT, eltypes)
             @test Array((sq ∘ identity).(a))         ≈ ca.^2
             @test Array((sq ∘ (+)).(a, Ref(ET(2))))  ≈ (ca .+ ET(2)).^2
             @test Array((identity ∘ (-)).(a, b))     ≈ ca .- cb
+        end
+    end
+end
+
+# dense arrays with the axes of the destination are indexed linearly, all others aren't
+function equal_axes(AT, eltypes)
+    ET = Float32 in eltypes ? Float32 : first(eltypes)
+    @testset "equal axes $(length(dims))D" for dims in ((4, 3), (4, 3, 2), (2, 3, 2, 2))
+        A, B = rand(ET, dims), rand(ET, dims)
+        @test compare((a, b) -> a .* b .+ a, AT, A, B)
+        @test compare((a, b) -> a .+ fill!(similar(a, ()), one(ET)) .* b, AT, A, B)
+        @test compare((a, b) -> a .+ Ref(ET(2)) .* b, AT, A, B)
+        # expansion of a singleton or missing dimension, also in a nested broadcast
+        @test compare((a, b) -> a .+ b, AT, A, rand(ET, 1, Base.tail(dims)...))
+        @test compare((a, b) -> a .+ (b .* a), AT, A, rand(ET, dims[1]))
+        # other arrays
+        @test compare((a, b) -> a .+ view(b, dims[1]:-1:1, ntuple(_ -> :, length(dims) - 1)...),
+                      AT, A, B)
+        @test compare(a -> a .+ (1:dims[1]), AT, A)
+    end
+
+    @testset "equal axes, aliased" begin
+        # updated in place
+        A, B = rand(ET, 4, 4), rand(ET, 4, 4)
+        @test compare((a, b) -> (a .= a .* b .+ a), AT, A, B)
+        @test compare(a -> (a .= a .+ a'), AT, A)
+        # overlapping, but not the same array
+        X = rand(ET, 17)
+        @test compare(AT, X) do x
+            src = reshape(view(x, 1:16), 4, 4)
+            dst = reshape(view(x, 2:17), 4, 4)
+            dst .= src .+ src
+            x
         end
     end
 end
