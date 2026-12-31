@@ -77,6 +77,32 @@ end
         @test compare_exact(A -> A[view(m, :)], AT, a)          # (a host view as the mask)
     end
     @test compare_exact((A, m) -> view(A, 1:2:5)[m], AT, rand(Float32, 5), rand(Bool, 2))
+    # ... or, mixed with other indices, the dimensions it indexes
+    for f in ((A, m) -> A[:, m], (A, m) -> A[m, :], (A, m) -> A'[m, :], (A, m) -> view(A, :, m),
+              (A, m) -> (A[:, m] = zeros(Float32, 3, 1); A))
+        @test compare_exact(f, AT, rand(Float32, 3, 4), Bool[1, 0])
+        @test compare_exact(A -> f(A, Bool[1, 0]), AT, rand(Float32, 3, 4))     # (a host mask)
+    end
+    @test compare_exact(A -> A[:, falses(5)], AT, rand(Float32, 3, 4))
+    for m in (Bool[1 0; 0 1; 0 0], Bool[1 0 0; 0 1 0; 0 0 1; 0 0 0])    # (too small, transposed)
+        @test compare_exact((A, m) -> A[:, m], AT, rand(Float32, 2, 3, 4), m)
+    end
+    # ... of which those beyond the array's have length one
+    for m in (Bool[1], Bool[1, 0])
+        @test compare_exact((A, m) -> A[:, :, m], AT, rand(Float32, 3, 4), m)
+    end
+    # ... while next to only `CartesianIndex()`, it is still a single mask
+    for m in (rand(Bool, 12), Bool[1, 0, 0])
+        @test compare_exact((A, m) -> A[CartesianIndex(), m], AT, rand(Float32, 3, 4), m)
+        @test compare_exact((A, m) -> A[m, CartesianIndex()], AT, rand(Float32, 3, 4), m)
+    end
+    # matrix masks that fit, and one that is too small
+    @test compare_exact((A, m) -> A[m, :], AT, rand(Float32, 2, 3, 4), rand(Bool, 2, 3))
+    if AT <: AbstractGPUArray       # (`Array` on Julia 1.10 has another rule for these two)
+        a, m = rand(Float32, 2, 3, 4), rand(Bool, 3, 4)
+        @test Array(AT(a)[:, m]) == reshape(a, 2, 12)[:, vec(m)]
+        @test_throws BoundsError AT(a)[Bool[1 0; 0 0], :]
+    end
 end
 
 @testsuite "reductions/any all predicates" (AT, eltypes)->begin
