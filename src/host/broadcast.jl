@@ -55,6 +55,14 @@ end
     if eltype(dest) <: BrokenBroadcast
         throw(ArgumentError("Broadcast operation resulting in $(eltype(eltype(dest))) is not GPU compatible"))
     end
+
+    # With no axes to expand, map! handles aliasing and indexes the arrays linearly.
+    if ndims(dest) > 1 && dest isa AbstractGPUArray &&
+       bc.args isa Tuple{AbstractGPUArray, Vararg{AbstractGPUArray}} &&
+       all(x -> axes(x) == axes(dest), bc.args)
+        return map!(bc.f, dest, bc.args...)
+    end
+
     bc = Broadcast.preprocess(dest, bc)
 
     @kernel function broadcast_kernel_linear(dest, bc)
