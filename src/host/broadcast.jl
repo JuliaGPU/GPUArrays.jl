@@ -87,40 +87,62 @@ allequal(x) = true
 allequal(x, y, z...) = x == y && allequal(y, z...)
 
 # Ranges are included so `map(f, gpu, 1:n)` stays on the GPU (#580).
-function Base.map(f, x1::AnyGPUArray, xrest::Union{AnyGPUArray, AbstractRange}...)
+function Base.map(f::F, x1::AnyGPUArray, xrest::Vararg{Union{AnyGPUArray, AbstractRange},N}) where {F,N}
     xs = (x1, xrest...)
-    # if argument sizes match, their shape needs to be preserved
-    if allequal(size.(xs)...)
+    same_size = allequal(size.(xs)...)
+    # `broadcast` avoids linear indexing of wrapped arrays, which can be slow, and preserves
+    # some of the wrappers. for 0-d arrays, it takes the element type from the result.
+    wrapped = !(xs isa Tuple{Vararg{Union{AbstractGPUArray, AbstractRange}}})
+    if same_size && (N == 0 || ndims(x1) == 0 || wrapped)
         return Broadcast.broadcast_preserving_zero_d(f, xs...)
     end
-
-    # if not, follow Base, which iterates the inputs together like `zip` does: multi-
-    # dimensional inputs of the same dimensionality must have the same size, and otherwise
-    # the inputs are traversed in memory order up to the shortest one, producing a vector.
-    zs = zip(xs...)
-    if Base.IteratorSize(zs) isa Base.HasShape
-        axes(zs)    # throws the same DimensionMismatch as Base
-    end
-    common_length = minimum(length, xs)
 
     ElType = Broadcast.combine_eltypes(f, xs)
     if ElType == Union{} || !Base.allocatedinline(ElType)
         # see `broadcast`
         ElType = BrokenBroadcast{ElType}
     end
-    dest = similar(first(xs), ElType, common_length)
 
-    return map!(f, dest, xs...)
+    if same_size
+        # allocate what `broadcast` would, preserving the shape
+        dest = similar(Broadcast.broadcasted(tuple, xs...), ElType)
+    else
+        # follow Base, which iterates the inputs together like `zip` does: multi-dimensional
+        # inputs of the same dimensionality must have the same size, and otherwise the inputs
+        # are traversed in memory order up to the shortest one, producing a vector.
+        zs = zip(xs...)
+        if Base.IteratorSize(zs) isa Base.HasShape
+            axes(zs)    # throws the same DimensionMismatch as Base
+        end
+        dest = similar(first(xs), ElType, minimum(length, xs))
+    end
+
+    # sizes aren't known statically, so both cases get compiled for every function. with a
+    # vector as the destination, they normally launch the same kernel.
+    map!(f, vec(dest), xs...)
+    return dest
 end
 
 # the i-th element in memory order; linear indices need not start at 1
 @inline nth_element(x, i) = @inbounds x[firstindex(x) + i - 1]
+
+# `map!` passes its function to the kernel, which only takes `isbits` values. That excludes
+# types like `Complex`, and compositions with a type, which store it in a field.
+kernel_callable(f) = f
+kernel_callable(::Type{T}) where {T} = (xs...) -> T(xs...)
+function kernel_callable(f::ComposedFunction)
+    outer, inner = kernel_callable(f.outer), kernel_callable(f.inner)
+    return (xs...) -> outer(inner(xs...))
+end
 
 function Base.map!(f::F, dest::AnyGPUArray, x::AbstractArray, xs::Vararg{AbstractArray,N}) where {F,N}
     # like Base, pair up elements in memory order regardless of the containers' shapes,
     # stopping at the shortest one (destination included)
     common_length = minimum(length, (dest, x, xs...))
     common_length==0 && return dest
+    if eltype(dest) <: BrokenBroadcast
+        throw(ArgumentError("Map operation resulting in $(eltype(eltype(dest))) is not GPU compatible"))
+    end
 
     srcs = map(src -> Broadcast.broadcast_unalias(dest, src), (x, xs...))
 
@@ -133,11 +155,7 @@ function Base.map!(f::F, dest::AnyGPUArray, x::AbstractArray, xs::Vararg{Abstrac
 
     kernel = map_kernel(get_backend(dest))
     config = KernelAbstractions.launch_config(kernel, common_length, nothing)
-    kernel(f, dest, srcs; ndrange = config[1], workgroupsize = config[2])
-
-    if eltype(dest) <: BrokenBroadcast
-        throw(ArgumentError("Map operation resulting in $(eltype(eltype(dest))) is not GPU compatible"))
-    end
+    kernel(kernel_callable(f), dest, srcs; ndrange = config[1], workgroupsize = config[2])
 
     return dest
 end

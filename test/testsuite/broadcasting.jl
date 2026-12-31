@@ -245,6 +245,27 @@ function map_tests(AT, eltypes)
             @test compare(AT, rand(ET, ()), rand(ET, ())) do x, y
                 map(+, x, y)
             end
+            # like Base, mapping over adjoint vectors preserves the wrapper
+            let x = AT(rand(ET, 3))
+                @test map(+, x', x') isa Adjoint
+                @test Array(map(+, x', x')) == Array(x' .+ x')
+            end
+            # unsupported element types are reported before compiling a kernel
+            if AT <: AbstractGPUArray
+                @test_throws ArgumentError map((x, y) -> string(x), AT(rand(ET, 2)), AT(rand(ET, 2)))
+                @test_throws ArgumentError map((x, y) -> string(x), AT(rand(ET, 2)), AT(rand(ET, 3)))
+            end
+        end
+    end
+
+    @testset "map with types and compositions" begin
+        x, y, z = rand(Float32, 3), rand(Float32, 3), rand(Float32, 4)
+        if ComplexF32 in eltypes
+            for f in (ComplexF32, Complex, conj ∘ ComplexF32, abs ∘ Complex)
+                @test compare((d, x, y) -> map!(f, d, x, y), AT, zeros(ComplexF32, 3), x, y)
+                @test compare((x, y) -> map(f, x, y), AT, x, y)
+                @test compare((x, y) -> map(f, x, y), AT, x, z)
+            end
         end
     end
 end
